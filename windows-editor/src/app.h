@@ -32,6 +32,8 @@ struct EdLevel {
     std::map<int, std::string> obj, dlg;       // latin-1 text
     std::vector<int> ethan;                    // placements where Ethan starts
     unsigned mapTex = 0; int texW = 0, texH = 0;
+    std::string mapTexKey;                     // scenery edits the map picture was drawn with
+    BoxEdits bx;                               // collision boxes changed, deleted and added
 };
 
 struct Fonts { ImFont *body = nullptr, *bold = nullptr, *title = nullptr, *big = nullptr, *small = nullptr, *mono = nullptr; };
@@ -72,6 +74,38 @@ SndCount edCount();
 SoundPatch soundPatchLines();
 std::string esc(const std::string& s);
 
+// scenery_state.cpp: scenery pieces, map objects and collision boxes
+enum class PM { Obj, Scen, Box };              // what Edit works on
+extern PM pm;
+extern bool carryOn;                           // floors on a piece go with it
+extern std::map<int, SceneryEdits> SC;         // by map: shared by every level drawn on that map
+enum { SEL_NONE = 0, SEL_PIECE, SEL_COPY, SEL_NAMED, SEL_BOX };
+struct Sel { int kind = SEL_NONE, m = -1, i = -1; bool operator==(const Sel& o) const { return kind == o.kind && m == o.m && i == o.i; } };
+extern Sel sel;                                // the selection when it isn't a marker (then picked is -1)
+void select(const Sel& s);
+void clearSel();
+struct BoxNow { int i = 0; int r[5]{}; int dir = 0; double slope = 0; bool added = false, gone = false, changed = false; int src = 0; };
+std::vector<BoxNow> boxList(const EdLevel& l);
+void setBox(EdLevel& l, int i, const int r[5], int dir);
+struct NamedNow { int k = 0; std::string name; Named o; int x = 0, y = 0, z = 0, ry = 0; std::vector<int> props; bool moved = false; };
+std::vector<NamedNow> namedList(const EdLevel& l);
+std::optional<NamedNow> namedNow(const EdLevel& l, int k);
+bool propPos(const EdLevel& l, const EProp& q, double& x, double& y, double& z, double& ry);
+const Piece* selPiece(const Sel& s, Xf& t);
+std::vector<Tri3> selTris(const Sel& s);
+struct SceneryItem { Sel sel; bool hidden = false; std::vector<Tri3> tris; double bb[6]{}; };
+const std::vector<SceneryItem>& sceneryItems(int m);
+void trisBB(const std::vector<Tri3>& tris, double bb[6]);
+std::vector<int> boxesOn(const EdLevel& l, int m, int i, const Xf& t);
+BoxEd carryRect(const Piece& p, const BoxNow& b, const Xf& t0, const Xf& t1);
+int carryMove(EdLevel& l, const Sel& s, const Xf& t0, const Xf& t1);
+void setPieceT(const Sel& s, const Xf& t);       // a piece's or copy's placement (keeps hidden)
+void cleanPiece(int m, int i);                   // drops an edit that changes nothing
+const SceneryEdits* scGeo(int m);                // nullptr when the map has no piece edits
+void scChanged(bool geo = true);                 // after a scenery edit: save, redraw
+void bxChanged();
+bool rayTri(const double o[3], const double d[3], const Tri3& t, double& k);
+
 // ui.cpp
 void initUi();
 void frame(int w, int h);       // whole window, once per frame
@@ -81,6 +115,7 @@ void fit2d();
 void fit3d();
 
 // view3d.cpp
+void mapEdited3d();             // the map's scenery changed: rebuild its 3D mesh, keep the camera
 void draw3d(int x, int y, int w, int h, int fbh);   // GL drawing into the given window rectangle
 void input3d(float mx, float my, bool hovered);
 void refresh3d();

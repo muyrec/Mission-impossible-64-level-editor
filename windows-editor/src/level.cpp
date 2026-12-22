@@ -215,7 +215,7 @@ static std::vector<Script> labelScripts(const std::vector<Bytes>& recs, std::vec
 // Labels for scripts that have no class label (logic): JS keeps label null for them.
 
 struct PInfo { std::string model, name; Desc d; std::optional<MapName> nm; std::vector<POp> ops; };
-struct PBase { bool ok = false; std::optional<int> place; double dx = 0, dy = 0, dz = 0, x = 0, y = 0, z = 0, ry = 0; bool hasRy = false; double wy = 0; int script = 0; std::string model, label; };
+struct PBase { bool ok = false; std::optional<int> place, nk; double dx = 0, dy = 0, dz = 0, x = 0, y = 0, z = 0, ry = 0; bool hasRy = false; double wy = 0; int script = 0; std::string model, label; };
 static std::string pad3(int v) { char s[16]; snprintf(s, sizeof s, "%03d", v); return s; }
 
 static std::vector<Prop> buildProps(const std::vector<Bytes>& recs, const std::vector<Placement>& pls, const std::vector<MapName>& mnames) {
@@ -238,7 +238,7 @@ static std::vector<Prop> buildProps(const std::vector<Bytes>& recs, const std::v
         PInfo& I = info[k]; PBase base; double by;
         auto sp = I.d.spawn;
         if (sp && *sp >= 0 && *sp < (int)pls.size()) { base.place = *sp; by = pls[*sp].y; }
-        else if (I.nm) { base.x = I.nm->x; base.y = I.nm->y; base.z = I.nm->z; base.ry = I.nm->ry; base.hasRy = true; by = I.nm->y; }
+        else if (I.nm) { base.x = I.nm->x; base.y = I.nm->y; base.z = I.nm->z; base.ry = I.nm->ry; base.hasRy = true; by = I.nm->y; base.nk = I.d.kind; }
         else { out[k] = PBase(); return nullptr; }
         for (auto& op : I.ops) {
             if (op.kind == 'a') {
@@ -261,7 +261,7 @@ static std::vector<Prop> buildProps(const std::vector<Bytes>& recs, const std::v
     for (auto& kv : info) {
         PBase* p = resolve(kv.first, 0);
         if (!p) continue;
-        Prop q; q.script = p->script; q.model = p->model; q.label = p->label; q.place = p->place;
+        Prop q; q.script = p->script; q.model = p->model; q.label = p->label; q.place = p->place; q.nk = p->nk;
         q.dx = p->dx; q.dy = p->dy; q.dz = p->dz; q.x = p->x; q.y = p->y; q.z = p->z; q.ry = p->ry;
         res.push_back(q);
     }

@@ -20,7 +20,11 @@ Fonts F;
 float uiScale = 1;
 struct Rect3 { int x = 0, y = 0, w = 0, h = 0; bool on = false; };
 Rect3 g_r3;
-void set3dRect(int x, int y, int w, int h, bool on) { g_r3 = {x, y, w, h, on}; }
+int r3x = 0, r3y = 0;
+void set3dRect(int x, int y, int w, int h, bool on) { g_r3 = {x, y, w, h, on}; r3x = x; r3y = y; }
+ImVec2 worldToScreen2d(double x, double z);
+bool worldToScreen3d(double x, double y, double z, float& sx, float& sy);
+void setCam3d(double tx, double ty, double tz, double dist, double yaw, double pitch);
 }
 using namespace app;
 void mi64_imgui_assert(const char* expr, const char* file, int line) {
@@ -77,6 +81,16 @@ static bool runAuto(int w, int h) {
             A.wait = 3; return false; }
         if (c == "type") { std::string t; std::getline(is, t); t = t.substr(1); ImGui::GetIO().AddInputCharactersUTF8(t.c_str()); A.wait = 2; return false; }
         if (c == "export") { std::string p; is >> p; std::string t = patchText(); writeFile(p, t.data(), t.size()); continue; }
+        // in world coordinates: clickw/dragw on the 2D map, click3/drag3 in the 3D view, cam3 places the 3D camera
+        if (c == "clickw" || c == "dragw") { double x, z, x2 = 0, z2 = 0; is >> x >> z; if (c == "dragw") is >> x2 >> z2; ImVec2 a = worldToScreen2d(x, z);
+            std::string cmd = c == "clickw" ? "click " + std::to_string((int)a.x) + " " + std::to_string((int)a.y) : ""; if (c == "dragw") { ImVec2 b = worldToScreen2d(x2, z2); cmd = "drag " + std::to_string((int)a.x) + " " + std::to_string((int)a.y) + " " + std::to_string((int)b.x) + " " + std::to_string((int)b.y); }
+            A.cmds.insert(A.cmds.begin() + A.i, cmd); continue; }
+        if (c == "click3" || c == "drag3") { double x, y, z, x2 = 0, y2 = 0, z2 = 0; is >> x >> y >> z; if (c == "drag3") is >> x2 >> y2 >> z2; float sx = 0, sy = 0, tx = 0, ty = 0;
+            if (!worldToScreen3d(x, y, z, sx, sy)) { fprintf(stderr, "click3: off screen\n"); continue; }
+            std::string cmd = "click " + std::to_string((int)sx) + " " + std::to_string((int)sy);
+            if (c == "drag3") { worldToScreen3d(x2, y2, z2, tx, ty); cmd = "drag " + std::to_string((int)sx) + " " + std::to_string((int)sy) + " " + std::to_string((int)tx) + " " + std::to_string((int)ty); }
+            A.cmds.insert(A.cmds.begin() + A.i, cmd); continue; }
+        if (c == "cam3") { double a[6]; for (double& v : a) is >> v; setCam3d(a[0], a[1], a[2], a[3], a[4], a[5]); A.wait = 2; return false; }
         if (c == "quit") return true;
     }
     return false;

@@ -1,4 +1,4 @@
-MI64 Level Editor 2.0.1 for Windows
+MI64 Level Editor 2.1.0 for Windows
 =====================================
 
 A standalone Windows program: no browser, no install, nothing else to download.
@@ -20,6 +20,17 @@ Making edits
 - Turn on Edit, drag markers, or click a guard or object to Copy or Delete it
   or change its body, held item or type. Scripts shows every level script as
   code with numbers you can change; Text edits dialogue and objectives.
+- Scenery and collision: with Edit on, the bar at the top left of the map
+  switches between Markers, Scenery and Collision.
+  Markers also moves map objects (the orange diamonds, such as doors and
+  vehicles the scripts show), and in 3D you can click a model to pick it.
+  Scenery: click a building, wall, fence or other piece of the map, then drag
+  it, type a position or a turn, Hide it, or Copy it. Floors standing on the
+  piece go with it unless you untick that box.
+  Collision: the walkable floor areas. Drag a box or its corners, type its
+  edges and floor height, Copy it or Delete it.
+  Scenery changes apply to every level drawn on that map. They need
+  MI64 Recomp 1.0.3 or later.
 - Sounds: hear every sound effect and music instrument. Replace one with your
   own WAV, MP3, OGG or FLAC file, change its pitch or loop, or save it as WAV.
 - Click "Save edits file" and save level_edits.txt. Copy it to your phone

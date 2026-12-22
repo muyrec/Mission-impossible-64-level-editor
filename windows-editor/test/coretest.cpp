@@ -1,5 +1,5 @@
 // Dumps what the C++ core reads from the ROM, in the same text format as test/dump.js does for the web editor.
-// Usage: coretest <rom> [levels|gfx|script|sound|patch <spec>]
+// Usage: coretest <rom> [levels|gfx|script|sound|patch <spec>|scen [<spec>]]
 #include "../src/core.h"
 #include <cstdio>
 #include <fstream>
@@ -10,7 +10,7 @@ static std::string J(double v) { if (std::isnan(v)) return "NaN"; if (v == (long
 static std::string Q(const std::string& s) { std::string o = "\""; for (unsigned char c : s) { if (c == '"' || c == '\\') { o += '\\'; o += c; } else if (c < 32 || c > 126) { char h[8]; snprintf(h, sizeof h, "\\x%02x", c); o += h; } else o += c; } return o + "\""; }
 static std::string crcF(const std::vector<float>& v) { std::vector<uint8_t> b; for (float f : v) { char s[32]; snprintf(s, sizeof s, "%.3f,", f); b.insert(b.end(), s, s + strlen(s)); } return crc32hex(b); }
 int main(int argc, char** argv) {
-    if (argc < 2) { fprintf(stderr, "usage: coretest <rom> [levels|gfx|script|sound|patch <spec>]\n"); return 1; }
+    if (argc < 2) { fprintf(stderr, "usage: coretest <rom> [levels|gfx|script|sound|patch <spec>|scen [<spec>]]\n"); return 1; }
     std::ifstream f(argv[1], std::ios::binary); Bytes rom((std::istreambuf_iterator<char>(f)), {});
     loadRom(rom);
     std::string what = argc > 2 ? argv[2] : "levels";
@@ -73,6 +73,30 @@ int main(int argc, char** argv) {
             else if (k == "obj") { int i; is >> i; std::string t; std::getline(is, t); for (auto& l : L) if (l.pack == cur) { if (!E[cur].obj) { E[cur].obj = std::vector<std::string>(); for (auto& o : objectives(l)) E[cur].obj->push_back(o.text); } (*E[cur].obj)[i] = utf8ToLatin1(t.substr(1)); } }
         }
         for (auto& l : L) { auto f = E.find(l.pack); if (f == E.end()) continue; auto P = levelPatch(l, f->second); for (auto& s : P.grow) printf("%s\n", s.c_str()); for (auto& s : P.file) printf("%s\n", s.c_str()); }
+    } else if (what == "scen") {
+        // scenery of every map, then patches for the edits in a spec file: map/piece/copy/named and lvl/boxe/boxd/boxa lines
+        std::set<int> maps; for (auto& l : L) maps.insert(l.map);
+        for (int m : maps) { const Scenery* S = scenery(m); if (!S) { printf("S %d null\n", m); continue; }
+            printf("S %d pieces %zu cells %zu named %zu\n", m, S->pieces.size(), S->cells.size(), S->named.size());
+            for (auto& p : S->pieces) { std::vector<uint8_t> tb; for (auto& t : p.tris) for (auto& v : t) { char b[64]; snprintf(b, sizeof b, "%g,%g,%g;", v.x, v.y, v.z); tb.insert(tb.end(), b, b + strlen(b)); }
+                printf(" p %d %u %u %u %zu %d %d %d %s %s %s %s %s %s %zu %s\n", p.i, p.node, p.dl, p.end, p.runs.size(), (int)p.lit, (int)p.dup, p.cell, J(p.bb[0]).c_str(), J(p.bb[1]).c_str(), J(p.bb[2]).c_str(), J(p.bb[3]).c_str(), J(p.bb[4]).c_str(), J(p.bb[5]).c_str(), p.tris.size(), crc32hex(tb).c_str()); }
+            for (auto& o : S->named) printf(" n %d %u %s %d %d %d %d\n", o.k, o.off, o.name.c_str(), o.x, o.y, o.z, o.ry);
+        }
+        if (argc < 4) return 0;
+        std::ifstream sp(argv[3]); std::string line; std::map<int, SceneryEdits> SE; std::map<std::string, BoxEdits> BE; int cm = -1; std::string cp;
+        while (std::getline(sp, line)) {
+            std::istringstream is(line); std::string k; is >> k;
+            if (k == "map") is >> cm;
+            else if (k == "piece") { int i, h; PieceEd e; is >> i >> e.t.dx >> e.t.dy >> e.t.dz >> e.t.ry >> h; e.hide = h; SE[cm].p[i] = e; }
+            else if (k == "copy") { CopyEd c; is >> c.i >> c.t.dx >> c.t.dy >> c.t.dz >> c.t.ry; SE[cm].c.push_back(c); }
+            else if (k == "named") { int kk; NamedEd e; is >> kk >> e.x >> e.y >> e.z >> e.ry; SE[cm].n[kk] = e; }
+            else if (k == "lvl") is >> cp;
+            else if (k == "boxe") { int i; BoxEd b; is >> i >> b.r[0] >> b.r[1] >> b.r[2] >> b.r[3] >> b.r[4] >> b.dir; BE[cp].e[i] = b; }
+            else if (k == "boxd") { int i; is >> i; BE[cp].d.push_back(i); }
+            else if (k == "boxa") { BoxAdd a; is >> a.s >> a.b.r[0] >> a.b.r[1] >> a.b.r[2] >> a.b.r[3] >> a.b.r[4] >> a.b.dir; BE[cp].a.push_back(a); }
+        }
+        for (auto& kv : SE) { auto P = mapPatch(kv.first, kv.second); printf("MAP %d\n", kv.first); for (auto& s : P.grow) printf("%s\n", s.c_str()); for (auto& s : P.file) printf("%s\n", s.c_str()); }
+        for (auto& l : L) { auto f = BE.find(l.pack); if (f == BE.end()) continue; LevelEdits st; st.boxes = f->second; auto P = levelPatch(l, st); printf("LVL %s\n", l.pack.c_str()); for (auto& s : P.grow) printf("%s\n", s.c_str()); for (auto& s : P.file) printf("%s\n", s.c_str()); }
     } else if (what == "sound") {
         for (std::string id : {"fx", "mus"}) {
             auto& B = soundBank(id); printf("bank %s %d tbl %x\n", id.c_str(), B.n, B.tbl);

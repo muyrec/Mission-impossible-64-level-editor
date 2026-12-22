@@ -1,5 +1,5 @@
 // Same dump as coretest.cpp, from the web editor's mi64data.js.
-// Usage: node dump.js <web editor www folder> <rom> [levels|gfx|script|sound|patch <spec>]
+// Usage: node dump.js <web editor www folder> <rom> [levels|gfx|script|sound|patch <spec>|scen [<spec>]]
 const path=require('path'); if(process.argv.length<4){console.error('usage: node dump.js <www folder> <rom> [what]');process.exit(1)}
 const WWW=path.resolve(process.argv[2]);
 global.window=global; global.fflate=require(path.join(WWW,'lib/fflate.min.js')); global.crypto=require('crypto').webcrypto;
@@ -52,6 +52,30 @@ const out=[];const P=s=>out.push(s);
       const li=MI64.decompile(MI64.recordOf(l,k),l);if(!li){P(`X ${l.pack} ${k} null`);continue}
       P(`X ${l.pack} ${k} ${li.start} ${li.end}`);
       for(const ln of li.lines)P(`  ${ln.a}${ln.label?':':''} `+ln.toks.map(t=>t.t==='s'||t.t==='v'?t.s:t.t==='n'?`{${t.v}@${t.off}/${t.n}}`:t.t==='L'?'L'+t.to:t.t==='c'?' //'+Q(t.s):'').join(''));
+    }
+  } else if(what==='scen'){
+    const maps=[...new Set(L.map(l=>l.map))].sort((a,b)=>a-b);
+    const g=v=>{if(Number.isInteger(v))return String(v);let t=v.toPrecision(6);if(t.includes('e'))return t;t=t.replace(/\.?0+$/,'');return t};
+    for(const m of maps){const S=MI64.scenery(m);if(!S){P(`S ${m} null`);continue}
+      P(`S ${m} pieces ${S.pieces.length} cells ${S.cells.length} named ${S.named.length}`);
+      for(const p of S.pieces){const tb=Buffer.from(p.tris.map(t=>t.map(v=>g(v[0])+','+g(v[1])+','+g(v[2])+';').join('')).join(''));
+        P(` p ${p.i} ${p.node} ${p.dl} ${p.end} ${p.runs.length} ${+p.lit} ${+p.dup} ${p.cell} ${p.bb.map(J).join(' ')} ${p.tris.length} ${crc32(tb)}`)}
+      for(const o of S.named)P(` n ${o.k} ${o.off} ${o.name} ${o.x} ${o.y} ${o.z} ${o.ry}`);
+    }
+    if(process.argv[5]){
+      const SE={},BE={};let cm=-1,cp=null;
+      for(const line of fs.readFileSync(process.argv[5],'utf8').split('\n')){const w=line.trim().split(/\s+/),k=w[0],n=w.slice(1).map(Number);
+        if(k==='map')cm=n[0];
+        else if(k==='piece'){const E=SE[cm]=SE[cm]||{p:{},c:[],n:{}};const t={};if(n[1])t.dx=n[1];if(n[2])t.dy=n[2];if(n[3])t.dz=n[3];if(n[4])t.ry=n[4];if(n[5])t.hide=true;E.p[n[0]]=t}
+        else if(k==='copy'){const E=SE[cm]=SE[cm]||{p:{},c:[],n:{}};const t={i:n[0]};if(n[1])t.dx=n[1];if(n[2])t.dy=n[2];if(n[3])t.dz=n[3];if(n[4])t.ry=n[4];E.c.push(t)}
+        else if(k==='named'){const E=SE[cm]=SE[cm]||{p:{},c:[],n:{}};E.n[n[0]]={x:n[1],y:n[2],z:n[3],ry:n[4]}}
+        else if(k==='lvl')cp=w[1];
+        else if(k==='boxe'){const B=BE[cp]=BE[cp]||{e:{},d:[],a:[]};const v=n.slice(1,6);if(n[6]>=0)v[5]=n[6];B.e[n[0]]=v}
+        else if(k==='boxd'){const B=BE[cp]=BE[cp]||{e:{},d:[],a:[]};B.d.push(n[0])}
+        else if(k==='boxa'){const B=BE[cp]=BE[cp]||{e:{},d:[],a:[]};const v=n.slice(1,6);if(n[6]>=0)v[5]=n[6];B.a.push({s:n[0],b:v})}
+      }
+      for(const m of Object.keys(SE).map(Number).sort((a,b)=>a-b)){const r=MI64.mapPatch(m,SE[m]);P('MAP '+m);out.push(...r.grow,...r.file)}
+      for(const l of L){const B=BE[l.pack];if(!B)continue;const r=MI64.levelPatch(l,{moved:[],deleted:[],added:[],ops:{},dlg:{},obj:null,boxes:B});P('LVL '+l.pack);out.push(...r.grow,...r.file)}
     }
   } else if(what==='patch'){
     const spec=fs.readFileSync(process.argv[5],'utf8').split('\n');const E={};let cur=null;

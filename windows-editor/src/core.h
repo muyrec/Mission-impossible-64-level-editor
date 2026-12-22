@@ -70,6 +70,7 @@ struct Prop {   // a model the level's scripts spawn: on a placement (with offse
     int script = 0;
     std::string model, label;
     std::optional<int> place;
+    std::optional<int> nk;   // the map object it stands on, when it has no marker
     double dx = 0, dy = 0, dz = 0, x = 0, y = 0, z = 0, ry = 0;
 };
 struct Level {
@@ -90,7 +91,7 @@ std::optional<double> water(int map);
 struct Texture { int w = 0, h = 0, cms = 0, cmt = 0; bool alpha = false; Bytes rgba; };
 struct Group { int tex = -1; int n = 0; std::vector<float> pos; Bytes col; std::vector<float> uv; };
 struct Mesh { int tris = 0; double bbox[6]{}; std::vector<Texture> textures; std::vector<Group> groups; };
-struct Map2D { int w = 0, h = 0; double x0 = 0, x1 = 0, z0 = 0, z1 = 0; int tris = 0; Bytes rgba; };
+struct Map2D { int w = 0, h = 0; double x0 = 0, x1 = 0, z0 = 0, z1 = 0, lo = 0, hi = 0; int tris = 0; Bytes rgba; };
 const Mesh* mesh3d(int map);
 const Map2D* map2d(int map);
 const Mesh* model(const std::string& key);   // chr_NNN, dof_NNN, itm_NNN
@@ -127,6 +128,46 @@ std::vector<Kind> objectKinds(const Level& l);
 bool canCopy(const Level& l, int k);
 std::optional<int> spawnOf(const Level& l, int k);
 
+// ---------- scenery: map pieces, the map's named objects, walkable-area boxes ----------
+struct P3 { double x = 0, y = 0, z = 0; };
+using Tri3 = std::array<P3, 3>;
+struct Piece {
+    int i = 0; uint32_t node = 0, dl = 0, end = 0;          // tree leaf, display list, its end (B8)
+    std::vector<std::pair<uint32_t, int>> runs;             // vertex loads: offset, count
+    bool lit = false, dup = false; int cell = 0;
+    double bb[6]{}, c[3]{};
+    std::vector<Tri3> tris;
+};
+struct Cell { uint32_t rec = 0; std::vector<int> pieces; };
+struct Named { int k = 0; uint32_t off = 0; std::string name; int x = 0, y = 0, z = 0, ry = 0; };
+struct Scenery { int m = 0; size_t size = 0; std::vector<Piece> pieces; std::vector<Cell> cells; std::vector<Named> named; };
+const Scenery* scenery(int m);
+struct Xf { double dx = 0, dy = 0, dz = 0, ry = 0; bool moved() const { return dx || dy || dz || ry; } };   // turn ry degrees round the piece's centre, then move
+struct PieceEd { Xf t; bool hide = false; };
+struct CopyEd { int i = 0; Xf t; };
+struct NamedEd { int x = 0, y = 0, z = 0, ry = 0; };
+struct SceneryEdits {
+    std::map<int, PieceEd> p; std::vector<CopyEd> c; std::map<int, NamedEd> n;
+    bool geoEmpty() const { return p.empty() && c.empty(); }
+    bool empty() const { return geoEmpty() && n.empty(); }
+    std::string geoKey() const;                             // identifies the piece edits (for caches)
+};
+P3 pieceXf(const Piece& p, const Xf& t, double x, double y, double z);
+std::vector<Tri3> pieceTris(int m, int i, const Xf& t);
+struct EditedMap { Bytes b; std::vector<std::pair<uint32_t, uint32_t>> hidden; };
+EditedMap editedMap(int m, const SceneryEdits& E);
+struct BoxEd { int r[5]{}; int dir = -1; };                // x0, floor y, z0, x1, z1; ramp direction (-1 keeps it)
+struct BoxAdd { int s = 0; BoxEd b; };
+struct BoxEdits {
+    std::map<int, BoxEd> e; std::vector<int> d; std::vector<BoxAdd> a;
+    bool empty() const { return e.empty() && d.empty() && a.empty(); }
+};
+const int BOX_GONE = -32000;
+Bytes boxFile(const Level& l, const BoxEdits& BE);
+Bytes zoneFile(const Level& l, const BoxEdits& BE);       // empty when nothing changes
+const Mesh* mesh3d(int map, const SceneryEdits* E);
+const Map2D* map2d(int map, const SceneryEdits* E);
+
 // ---------- edits file ----------
 struct OpEdit { int v, n; };
 struct Added { int from, place, x, y, z, ry; };
@@ -137,9 +178,11 @@ struct LevelEdits {
     std::map<int, std::map<int, OpEdit>> ops;   // script -> operand offset -> value
     std::map<int, std::string> dlg;          // line offset -> text
     std::optional<std::vector<std::string>> obj;
+    std::optional<BoxEdits> boxes;
 };
 struct PatchLines { std::vector<std::string> grow, file; };
 PatchLines levelPatch(const Level& l, const LevelEdits& st);
+PatchLines mapPatch(int m, const SceneryEdits& E);
 
 // ---------- sounds ----------
 struct Loop { uint32_t start = 0, end = 0, count = 0xFFFFFFFF; int16_t state[16]{}; bool hasState = false; };
