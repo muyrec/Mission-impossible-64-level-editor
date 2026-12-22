@@ -9,6 +9,15 @@ An all-in-one editor for **Mission: Impossible** on the Nintendo 64 (USA version
 
 Edits are saved as one `level_edits.txt` file, which the MI64 Recomp Android app applies when a level loads.
 
+## Download
+
+Ready-to-use builds are in the [`downloads/`](downloads/) folder. Open a file there and tap the download button.
+
+- **Windows 2.0.1:** [MI64-Level-Editor-Windows-2.0.1.zip](downloads/MI64-Level-Editor-Windows-2.0.1.zip). Works on Windows 7 to 11 and includes 64-bit and 32-bit exes. Extract it and run `MI64 Level Editor.exe`. If Windows says it protected your PC, choose **More info**, then **Run anyway**, because the program isn't signed.
+- **Android 1.3.1:** [MI64-Level-Editor-Android-1.3.1.apk](downloads/MI64-Level-Editor-Android-1.3.1.apk). Works on Android 8.0 and later. Open the APK to install it.
+
+Then choose your Mission: Impossible (USA) ROM. Sound edits need MI64 Recomp 1.0.6 or later. SHA-256 checksums are in [`downloads/SHA256SUMS.txt`](downloads/SHA256SUMS.txt).
+
 ## No game data
 
 The editors read everything from your own Mission: Impossible (USA) ROM when you open it. This repository contains no ROM, maps, models, textures, sounds or game text. Please don't commit a ROM: the `.gitignore` blocks `.z64`, `.n64` and `.v64` files.
