@@ -18,6 +18,20 @@ Ready-to-use builds are in the [`downloads/`](downloads/) folder. Open a file th
 
 Then choose your Mission: Impossible (USA) ROM. Sound edits need MI64 Recomp 1.0.6 or later. SHA-256 checksums are in [`downloads/SHA256SUMS.txt`](downloads/SHA256SUMS.txt).
 
+## Which ROM you need
+
+The editors work only with the original USA release of Mission: Impossible, version 1.0:
+
+| | |
+|---|---|
+| Game | Mission: Impossible (USA), NUS-NMIE-USA |
+| Version | 1.0 (header game code NMIE, revision 0) |
+| Size | 12 MB (96 Mbit) |
+| SHA-1 | `7546d5df1fc93fed8205a066f1333fd7dd50c1e1` |
+| MD5 | `eebdfbd7cb57202d70cfffcaaf55e93e` |
+
+`.z64`, `.n64` and `.v64` files all work, because the editors convert the byte order themselves. The checksums above are for the `.z64` byte order. The editors refuse the European version and any modified ROM, and say which problem they found.
+
 ## No game data
 
 The editors read everything from your own Mission: Impossible (USA) ROM when you open it. This repository contains no ROM, maps, models, textures, sounds or game text. Please don't commit a ROM: the `.gitignore` blocks `.z64`, `.n64` and `.v64` files.
