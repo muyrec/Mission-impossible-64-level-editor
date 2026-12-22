@@ -1,0 +1,13 @@
+# build output
+windows-editor/build/
+android-editor/out/
+# downloaded by windows-editor/build.sh
+windows-editor/third_party/SDL2-*/
+windows-editor/third_party/sdl2-mingw.tar.gz
+# your Android signing key: keep it private
+*.keystore
+# never commit a game ROM
+*.z64
+*.n64
+*.v64
+*.rom
