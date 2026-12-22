@@ -13,9 +13,12 @@ static std::map<int, std::unique_ptr<Map2D>> g_map2;
 static std::map<std::string, std::unique_ptr<Mesh>> g_models;
 static std::set<int> g_mesh3done, g_map2done;
 static std::set<std::string> g_modelDone;
-void clearGfxCaches() { g_mesh3.clear(); g_map2.clear(); g_models.clear(); g_mesh3done.clear(); g_map2done.clear(); g_modelDone.clear(); }
+static void clearEdited();
+void clearGfxCaches() { g_mesh3.clear(); g_map2.clear(); g_models.clear(); g_mesh3done.clear(); g_map2done.clear(); g_modelDone.clear(); clearEdited(); }
 
-static bool okOp(int op) {
+bool dlOpOk(int op);
+static bool okOp(int op) { return dlOpOk(op); }
+bool dlOpOk(int op) {
     switch (op) {
     case 0x01: case 0x04: case 0x06: case 0xB1: case 0xB2: case 0xB3: case 0xB4: case 0xB5: case 0xB6: case 0xB7: case 0xB8: case 0xB9: case 0xBA: case 0xBB: case 0xBC: case 0xBD: case 0xBE: case 0xBF:
     case 0xE4: case 0xE5: case 0xE6: case 0xE7: case 0xE8: case 0xE9: case 0xED: case 0xEE: case 0xEF: case 0xF0: case 0xF1: case 0xF2: case 0xF3: case 0xF4: case 0xF5: case 0xF6: case 0xF7:
@@ -65,8 +68,10 @@ static int currentTex(const Bytes& b, WState& st, Walked& W, int seg) {
     W.textures.push_back({addr, t.fmt, t.siz, w, h, stride, hasPal, pal, st.palIA, t.cms, t.cmt, t.uls, t.ult});
     return W.keyIdx[key] = (int)W.textures.size() - 1;
 }
-static Walked walk(const Bytes& b, const std::vector<uint32_t>* startsIn, int seg, bool autoExtra) {
+// skip: display lists [start, end] left in the file but no longer drawn (hidden scenery pieces)
+static Walked walk(const Bytes& b, const std::vector<uint32_t>* startsIn, int seg, bool autoExtra, const std::vector<std::pair<uint32_t, uint32_t>>* skip = nullptr) {
     Walked W; std::set<uint32_t> seen; std::vector<uint8_t> visited(b.size() / 8 + 2, 0);
+    if (skip) for (auto& r : *skip) { seen.insert(r.first); for (uint32_t pc = r.first; pc <= r.second && pc / 8 < visited.size(); pc += 8) if (pc % 8 == 0) visited[pc / 8] = 1; }
     std::deque<uint32_t> starts; { auto s = startsIn ? *startsIn : dlEntries(b); starts.assign(s.begin(), s.end()); }
     bool extraDone = false;
     while (!starts.empty()) {
@@ -206,6 +211,21 @@ const Mesh* mesh3d(int m) {
     auto r = pack(*b, walk(*b, nullptr, 4, true), 1);
     const Mesh* p = r.get(); g_mesh3[m] = std::move(r); return p;
 }
+std::vector<Tri3> walkTris(const Bytes& b, uint32_t start, int seg) {
+    std::vector<uint32_t> s{start}; Walked W = walk(b, &s, seg, false); std::vector<Tri3> out;
+    for (auto& t : W.tris) { Tri3 q; for (int j = 0; j < 3; j++) q[j] = {t.v[j][0], t.v[j][1], t.v[j][2]}; out.push_back(q); }
+    return out;
+}
+// the map with the player's scenery edits: one edited copy per map is kept
+static std::map<int, std::pair<std::string, std::unique_ptr<Mesh>>> g_mesh3e;
+const Mesh* mesh3d(int m, const SceneryEdits* E) {
+    if (!E || E->geoEmpty()) return mesh3d(m);
+    std::string key = E->geoKey(); auto f = g_mesh3e.find(m);
+    if (f != g_mesh3e.end() && f->second.first == key) return f->second.second.get();
+    EditedMap em = editedMap(m, *E); if (em.b.empty()) return nullptr;
+    auto r = pack(em.b, walk(em.b, nullptr, 4, true, &em.hidden), 1);
+    const Mesh* p = r.get(); g_mesh3e[m] = {key, std::move(r)}; return p;
+}
 
 // ---------- 2D overview ----------
 static void fillTri(std::vector<uint32_t>& img, int W, int H, const double* xs, const double* ys, uint32_t col, double grow) {
@@ -230,17 +250,34 @@ static void fillTri(std::vector<uint32_t>& img, int W, int H, const double* xs, 
         }
     }
 }
+static std::unique_ptr<Map2D> draw2d(const Walked& Wk, const Map2D* frame);
 const Map2D* map2d(int m) {
     if (g_map2done.count(m)) { auto f = g_map2.find(m); return f == g_map2.end() ? nullptr : f->second.get(); }
     g_map2done.insert(m);
     const Bytes* b = file(ARC_MAPS, m); if (!b) return nullptr;
     Walked Wk = walk(*b, nullptr, 4, true);
     if (Wk.tris.size() < 20) return nullptr;
+    auto R = draw2d(Wk, nullptr);
+    const Map2D* p = R.get(); g_map2[m] = std::move(R); return p;
+}
+static std::map<int, std::pair<std::string, std::unique_ptr<Map2D>>> g_map2e;
+const Map2D* map2d(int m, const SceneryEdits* E) {
+    if (!E || E->geoEmpty()) return map2d(m);
+    const Map2D* base = map2d(m); if (!base) return nullptr;
+    std::string key = E->geoKey(); auto f = g_map2e.find(m);
+    if (f != g_map2e.end() && f->second.first == key) return f->second.second.get();
+    EditedMap em = editedMap(m, *E); if (em.b.empty()) return base;
+    Walked Wk = walk(em.b, nullptr, 4, true, &em.hidden);
+    auto R = draw2d(Wk, base);   // an edited map keeps the original framing
+    const Map2D* p = R.get(); g_map2e[m] = {key, std::move(R)}; return p;
+}
+static std::unique_ptr<Map2D> draw2d(const Walked& Wk, const Map2D* frame) {
     double x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9, lo = 1e9, hi = -1e9;
     for (auto& t : Wk.tris) for (int j = 0; j < 3; j++) { x0 = std::min(x0, t.v[j][0]); x1 = std::max(x1, t.v[j][0]); z0 = std::min(z0, t.v[j][2]); z1 = std::max(z1, t.v[j][2]); lo = std::min(lo, t.v[j][1]); hi = std::max(hi, t.v[j][1]); }
     int W = 1400; double S = W / std::max(1.0, x1 - x0); int H = std::max(1, (int)std::floor((z1 - z0) * S));
     if (H > 2000) { S = 2000 / (z1 - z0); W = (int)std::floor((x1 - x0) * S); H = 2000; }
-    auto R = std::make_unique<Map2D>(); R->w = W; R->h = H; R->x0 = x0; R->x1 = x1; R->z0 = z0; R->z1 = z1; R->tris = (int)Wk.tris.size();
+    if (frame) { x0 = frame->x0; x1 = frame->x1; z0 = frame->z0; z1 = frame->z1; W = frame->w; H = frame->h; S = W / std::max(1.0, x1 - x0); lo = frame->lo; hi = frame->hi; }
+    auto R = std::make_unique<Map2D>(); R->w = W; R->h = H; R->x0 = x0; R->x1 = x1; R->z0 = z0; R->z1 = z1; R->lo = lo; R->hi = hi; R->tris = (int)Wk.tris.size();
     // drawn at twice the size and scaled down, so edges come out smooth
     const int K = 2; int W2 = W * K, H2 = H * K; std::vector<uint32_t> img((size_t)W2 * H2, 0);
     std::vector<const WTri*> sorted; for (auto& t : Wk.tris) sorted.push_back(&t);
@@ -263,7 +300,7 @@ const Map2D* map2d(int m) {
         if (acc[3]) { o[0] = acc[0] / acc[3]; o[1] = acc[1] / acc[3]; o[2] = acc[2] / acc[3]; }
         o[3] = acc[3] / (K * K);
     }
-    const Map2D* p = R.get(); g_map2[m] = std::move(R); return p;
+    return R;
 }
 
 // ---------- models ----------
@@ -306,5 +343,7 @@ const Mesh* model(const std::string& key) {
     if (r && !r->tris) r.reset();
     const Mesh* p = r.get(); if (r) g_models[key] = std::move(r); return p;
 }
+
+static void clearEdited() { g_mesh3e.clear(); g_map2e.clear(); }
 
 }  // namespace mi64

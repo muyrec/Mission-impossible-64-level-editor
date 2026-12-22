@@ -3,6 +3,7 @@
 An all-in-one editor for **Mission: Impossible** on the Nintendo 64 (USA version), for Windows and Android.
 
 - **Levels:** a 2D map and a textured 3D view of every level, with the real models for guards, doors and crates. You can move, copy and delete guards and objects, and change their body, held item or type.
+- **Scenery and collision:** move, turn, hide or copy buildings, walls, fences and other map pieces; move map objects such as doors and vehicles (or click their models in 3D); and change the collision boxes (the walkable floors). Floors on a piece move with it.
 - **Scripts:** every level script shown as code, with numbers you can change.
 - **Text:** edit dialogue and mission objectives.
 - **Sounds:** play every sound effect and music instrument. You can replace them with your own WAV, MP3, OGG or FLAC files, change pitch and looping, or save them as WAV.
@@ -13,8 +14,8 @@ Edits are saved as one `level_edits.txt` file, which the MI64 Recomp Android app
 
 Ready-to-use builds are in the [`downloads/`](downloads/) folder. Open a file there and tap the download button.
 
-- **Windows 2.0.1:** [MI64-Level-Editor-Windows-2.0.1.zip](downloads/MI64-Level-Editor-Windows-2.0.1.zip). Works on Windows 7 to 11 and includes 64-bit and 32-bit exes. Extract it and run `MI64 Level Editor.exe`. If Windows says it protected your PC, choose **More info**, then **Run anyway**, because the program isn't signed.
-- **Android 1.3.1:** [MI64-Level-Editor-Android-1.3.1.apk](downloads/MI64-Level-Editor-Android-1.3.1.apk). Works on Android 8.0 and later. Open the APK to install it.
+- **Windows 2.1.0:** [MI64-Level-Editor-Windows-2.1.0.zip](downloads/MI64-Level-Editor-Windows-2.1.0.zip). Works on Windows 7 to 11 and includes 64-bit and 32-bit exes. Extract it and run `MI64 Level Editor.exe`. If Windows says it protected your PC, choose **More info**, then **Run anyway**, because the program isn't signed.
+- **Android 1.4.0:** [MI64-Level-Editor-Android-1.4.0.apk](downloads/MI64-Level-Editor-Android-1.4.0.apk). Works on Android 8.0 and later. Open the APK to install it.
 
 Then choose your Mission: Impossible (USA) ROM. Sound edits need MI64 Recomp 1.0.6 or later. SHA-256 checksums are in [`downloads/SHA256SUMS.txt`](downloads/SHA256SUMS.txt).
 

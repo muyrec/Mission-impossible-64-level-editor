@@ -145,7 +145,7 @@ static struct Cam {
     // animation
     bool anim = false; double t0 = 0, ms = 220; std::function<void(double)> fn;
 } K;
-static int mapLoaded = -1; static GMesh mapMesh; static double mapSize = 5000; static bool haveWater = false; static double wx0, wx1, wz0, wz1, wy;
+static int mapLoaded = -1; static std::string mapKey; static bool keepView = false, holdMap = false; static GMesh mapMesh; static double mapSize = 5000; static bool haveWater = false; static double wx0, wx1, wz0, wz1, wy;
 static std::map<std::string, GMesh> models; static std::set<std::string> noModel;
 static void update() {
     K.pitch = std::max(0.03, std::min(1.45, K.pitch)); K.dist = std::max(K.minDist, std::min(K.maxDist, K.dist));
@@ -190,6 +190,9 @@ static bool project(double x, double y, double z, float& sx, float& sy) {
     if (cw <= 1e-6) return false; double nz = cz / cw; if (nz > 1) return false;
     sx = (float)((cx / cw + 1) / 2 * K.w); sy = (float)((1 - cy / cw) / 2 * K.h); return true;
 }
+extern int r3x, r3y;   // where the 3D view is in the window (main.cpp)
+bool worldToScreen3d(double x, double y, double z, float& sx, float& sy) { if (!project(x, y, z, sx, sy)) return false; sx += (float)r3x; sy += (float)r3y; return true; }
+void setCam3d(double tx, double ty, double tz, double dist, double yaw, double pitch) { K.target = {tx, ty, tz}; K.dist = dist; K.yaw = yaw; K.pitch = pitch; update(); }
 static double now() { return SDL_GetTicks(); }
 static void stopAnim() { K.anim = false; }
 static void animate(std::function<void(double)> fn, double ms = 220) { K.fn = fn; K.t0 = now(); K.ms = ms; K.anim = true; }
@@ -215,20 +218,22 @@ static void nudge(double fx, double fz) { double k = K.dist * 0.08; K.target.x +
 // ---------- level data in 3D ----------
 static bool loadMap() {
     if (cur < 0) return false;
-    int m = D[cur].L->map;
-    if (mapLoaded == m) return true;
+    int m = D[cur].L->map; const SceneryEdits* E = scGeo(m); std::string key = E ? E->geoKey() : "";
+    if (mapLoaded == m && (mapKey == key || holdMap)) return true;   // a piece being dragged is redrawn when it is let go
+    bool keep = keepView && mapLoaded == m; keepView = false;
     freeMesh(mapMesh); mapLoaded = -1; haveWater = false;
-    const Mesh* M = mesh3d(m); if (!M) return false;
-    mapMesh = build(*M); mapLoaded = m;
+    const Mesh* M = mesh3d(m, E); if (!M) return false;
+    mapMesh = build(*M); mapLoaded = m; mapKey = key;
     double sx = M->bbox[3] - M->bbox[0], sz = M->bbox[5] - M->bbox[2]; mapSize = std::max({sx, sz, 1000.0});
     if (auto w = water(m)) {   // cover only the area where the map dips below the water line
         wy = *w; wx0 = 1e9; wx1 = -1e9; wz0 = 1e9; wz1 = -1e9;
         for (auto& g : M->groups) for (size_t i = 0; i < g.pos.size(); i += 3) if (g.pos[i + 1] < wy - 5) { wx0 = std::min(wx0, (double)g.pos[i]); wx1 = std::max(wx1, (double)g.pos[i]); wz0 = std::min(wz0, (double)g.pos[i + 2]); wz1 = std::max(wz1, (double)g.pos[i + 2]); }
         haveWater = wx1 > wx0;
     }
-    fit3d();
+    if (!keep) fit3d();
     return true;
 }
+void mapEdited3d() { keepView = true; }
 void fit3d() {
     if (mapLoaded < 0) return;
     const double* b = mapMesh.bbox; double cx = (b[0] + b[3]) / 2, cy = (b[1] + b[4]) / 2, cz = (b[2] + b[5]) / 2, s = mapSize;
@@ -248,6 +253,7 @@ static std::string chrKey(int id) { char b[16]; snprintf(b, sizeof b, "chr_%03d"
 
 // marker sizes and heights, shared by drawing and picking
 static double R, Hh;
+static std::vector<std::pair<int, V3>> namedHeads;   // map object -> where its diamond is
 static std::map<int, std::pair<double, double>> heads;   // placement -> marker heights (head, middle)
 static std::map<int, double> tops() {
     std::map<int, double> top; EdLevel& l = D[cur];
@@ -298,8 +304,8 @@ void draw3d(int x, int y, int w, int h, int fbh) {
         for (auto& q : l.props) {
             if (l.dels.count(q.p.script)) continue;
             double px, py, pz, ry;
-            if (q.p.place) { int pi = *q.p.place; if (pi < 0 || pi >= (int)l.pl.size()) continue; const EPl& P = l.pl[pi]; if (hideCat.count(cat(P))) continue; px = P.x + q.p.dx; py = P.y + q.p.dy; pz = P.z + q.p.dz; ry = P.ry; }
-            else { px = q.p.x; py = q.p.y; pz = q.p.z; ry = q.p.ry; }
+            if (q.p.place) { int pi = *q.p.place; if (pi < 0 || pi >= (int)l.pl.size() || hideCat.count(cat(l.pl[pi]))) continue; }
+            if (!propPos(l, q, px, py, pz, ry)) continue;
             const GMesh* M = modelMesh(q.p.model); if (!M) continue;
             glPushMatrix(); glTranslated(px, py, pz); glRotated(ry, 0, 1, 0); drawMesh(*M, false); glPopMatrix();
         }
@@ -317,7 +323,7 @@ void draw3d(int x, int y, int w, int h, int fbh) {
         auto top = tops();
         for (auto& p : l.pl) {
             if (hideCat.count(cat(p))) continue;
-            bool sel = picked == p.i, del = isDel(l, p);
+            bool sel = picked == p.i && !app::sel.kind, del = isDel(l, p);
             unsigned c = sel ? 0xffffff : del ? 0x59648f : catColor(cat(p));
             bool person = !del && top.count(p.i); double tp = person ? top[p.i] : 0;
             double k = (sel ? 1.5 : 1) * (person ? 0.32 : 1), hy = person ? tp + 33 : Hh;
@@ -334,11 +340,38 @@ void draw3d(int x, int y, int w, int h, int fbh) {
             }
         }
     }
-    if (showBx && !l.L->boxes.empty()) {
-        glColor3f(0x46 / 255.f, 0xc2 / 255.f, 1); glBegin(GL_LINES);
-        for (auto& b : l.L->boxes) { double x1 = b[0], yy = b[1], z1 = b[2], x2 = b[3], z2 = b[4];
-            glVertex3d(x1, yy, z1); glVertex3d(x2, yy, z1); glVertex3d(x2, yy, z1); glVertex3d(x2, yy, z2); glVertex3d(x2, yy, z2); glVertex3d(x1, yy, z2); glVertex3d(x1, yy, z2); glVertex3d(x1, yy, z1); }
+    // map objects the scripts show: a small diamond above each, so they can be found and picked
+    namedHeads.clear();
+    if (showPl && !hideCat.count("Object")) for (auto& n : namedList(l)) {
+        double tp = 150; for (int j : n.props) if (const GMesh* M = modelMesh(l.props[j].p.model)) tp = std::max(tp, M->bbox[4] + 40);
+        bool s = app::sel.kind == SEL_NAMED && app::sel.i == n.k; double k = R * (s ? 0.5 : 0.36);
+        glPushMatrix(); glTranslated(n.x, n.y + tp, n.z); glScaled(k, k * 1.3, k); drawShape(sphere, s ? 0xffffff : catColor("Object")); glPopMatrix();
+        namedHeads.push_back({n.k, {(double)n.x, n.y + tp, (double)n.z}});
+    }
+    if (showBx || (editing && pm == PM::Box)) {
+        int s = app::sel.kind == SEL_BOX ? app::sel.i : -1;
+        for (auto& b : boxList(l)) {
+            unsigned c = b.i == s ? 0xffb020 : b.gone ? 0xff4d5e : (b.added || b.changed) ? 0xb8f0ff : 0x46c2ff;
+            if (b.i == s) glDisable(GL_DEPTH_TEST);
+            glColor3f(((c >> 16) & 255) / 255.f, ((c >> 8) & 255) / 255.f, (c & 255) / 255.f); glBegin(GL_LINES);
+            double x1 = b.r[0], yy = b.r[1], z1 = b.r[2], x2 = b.r[3], z2 = b.r[4];
+            glVertex3d(x1, yy, z1); glVertex3d(x2, yy, z1); glVertex3d(x2, yy, z1); glVertex3d(x2, yy, z2); glVertex3d(x2, yy, z2); glVertex3d(x1, yy, z2); glVertex3d(x1, yy, z2); glVertex3d(x1, yy, z1);
+            glEnd();
+            if (b.i == s) { glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA); glColor4f(1, 0x8a / 255.f, 0x2b / 255.f, 0.35f);
+                glBegin(GL_QUADS); glVertex3d(x1, yy + 1, z1); glVertex3d(x2, yy + 1, z1); glVertex3d(x2, yy + 1, z2); glVertex3d(x1, yy + 1, z2); glEnd(); glDisable(GL_BLEND); glEnable(GL_DEPTH_TEST); }
+        }
+    }
+    // the selected scenery piece, seen through whatever is in front of it; hidden pieces as red outlines
+    if (editing && pm == PM::Scen) {
+        glColor3f(1, 0x4d / 255.f, 0x5e / 255.f); glBegin(GL_LINES);
+        for (auto& it : sceneryItems(l.L->map)) if (it.hidden) for (auto& t : it.tris) for (int e = 0; e < 3; e++) { const P3 &a = t[e], &b = t[(e + 1) % 3]; glVertex3d(a.x, a.y, a.z); glVertex3d(b.x, b.y, b.z); }
         glEnd();
+    }
+    if (app::sel.kind == SEL_PIECE || app::sel.kind == SEL_COPY) {
+        auto tris = selTris(app::sel); glDisable(GL_DEPTH_TEST); glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glColor4f(1, 0x8a / 255.f, 0x2b / 255.f, 0.45f); glBegin(GL_TRIANGLES); for (auto& t : tris) for (auto& v : t) glVertex3d(v.x, v.y, v.z); glEnd();
+        glColor4f(1, 0xd2 / 255.f, 0x7a / 255.f, 1); glBegin(GL_LINES); for (auto& t : tris) for (int e = 0; e < 3; e++) { const P3 &a = t[e], &b = t[(e + 1) % 3]; glVertex3d(a.x, a.y, a.z); glVertex3d(b.x, b.y, b.z); } glEnd();
+        glDisable(GL_BLEND); glEnable(GL_DEPTH_TEST);
     }
     glDisable(GL_FOG); glDisable(GL_DEPTH_TEST); glDisable(GL_SCISSOR_TEST);
     glMatrixMode(GL_PROJECTION); glPopMatrix(); glMatrixMode(GL_MODELVIEW); glPopMatrix();
@@ -346,7 +379,114 @@ void draw3d(int x, int y, int w, int h, int fbh) {
 }
 
 // ---------- mouse and keys ----------
-static struct { int mode = 0; double x = 0, y = 0, yaw = 0, pitch = 0; bool grab = false; V3 g; int drag = -1; bool dragMoved = false; double downX = 0, downY = 0, downT = 0; bool down = false; } G;
+static struct { int mode = 0; double x = 0, y = 0, yaw = 0, pitch = 0; bool grab = false; V3 g; int drag = -1; bool dragMoved = false; double downX = 0, downY = 0, downT = 0; bool down = false;
+    int kind = 0; Sel s; double h = 0, w0x = 0, w0z = 0; Xf t0; int r0[5]{}; int dir = 0; bool added = false; NamedEd o{}; } G;
+// a model under the pointer: the marker it stands on, or the map object it belongs to
+static Sel hitModel3d(double mx, double my) {
+    Sel best; if (!showModels || !showPl) return best;
+    EdLevel& l = D[cur]; V3 o, d; ray(mx, my, o, d); double bk = 1e30;
+    auto test = [&](const GMesh* M, double px, double py, double pz, double ry, const Sel& s) {
+        if (!M) return;
+        double a = -ry * M_PI / 180, c = std::cos(a), sn = std::sin(a), ox = o.x - px, oz = o.z - pz;
+        double O[3] = {ox * c + oz * sn, o.y - py, -ox * sn + oz * c}, Dd[3] = {d.x * c + d.z * sn, d.y, -d.x * sn + d.z * c};
+        for (auto& g : M->groups) for (size_t i = 0; i + 8 < g.pos.size(); i += 9) {
+            Tri3 t{P3{g.pos[i], g.pos[i + 1], g.pos[i + 2]}, P3{g.pos[i + 3], g.pos[i + 4], g.pos[i + 5]}, P3{g.pos[i + 6], g.pos[i + 7], g.pos[i + 8]}}; double k;
+            if (rayTri(O, Dd, t, k) && k < bk) { bk = k; best = s; }
+        }
+    };
+    for (auto& p : l.pl) {
+        if (!p.model || hideCat.count(cat(p)) || isDel(l, p)) continue;
+        Sel s{SEL_NONE, -1, p.i}; test(modelMesh(chrKey(p.model->body)), p.x, p.y, p.z, p.ry, s);
+        if (p.model->item) test(modelMesh(chrKey(*p.model->item)), p.x, p.y, p.z, p.ry, s);
+    }
+    for (auto& q : l.props) {
+        if (l.dels.count(q.p.script)) continue;
+        if (q.p.place) { int pi = *q.p.place; if (pi < 0 || pi >= (int)l.pl.size() || hideCat.count(cat(l.pl[pi]))) continue; }
+        double px, py, pz, ry; if (!propPos(l, q, px, py, pz, ry)) continue;
+        Sel s = q.p.place ? Sel{SEL_NONE, -1, *q.p.place} : q.p.nk ? Sel{SEL_NAMED, l.L->map, *q.p.nk} : Sel{-1, -1, -1};
+        if (s.kind >= 0) test(modelMesh(q.p.model), px, py, pz, ry, s);
+    }
+    return best;
+}
+static int pickNamed3d(double x, double y) {
+    int best = -1; double bd = 30 * uiScale;
+    for (auto& h : namedHeads) { float sx, sy; if (!project(h.second.x, h.second.y, h.second.z, sx, sy)) continue; double d = std::hypot(sx - x, sy - y); if (d < bd) { bd = d; best = h.first; } }
+    return best;
+}
+static Sel hitPiece3d(double mx, double my) {
+    V3 o, d; ray(mx, my, o, d); double O[3] = {o.x, o.y, o.z}, Dd[3] = {d.x, d.y, d.z}, bk = 1e30, hk = 1e30; Sel best, hb;
+    for (auto& it : sceneryItems(D[cur].L->map)) {
+        // quick test against the piece's box first
+        double t0 = 0, t1 = 1e30; bool miss = false;
+        for (int a = 0; a < 3 && !miss; a++) { double lo = it.bb[a] - 2, hi = it.bb[a + 3] + 2;
+            if (std::fabs(Dd[a]) < 1e-12) { if (O[a] < lo || O[a] > hi) miss = true; continue; }
+            double u = (lo - O[a]) / Dd[a], v = (hi - O[a]) / Dd[a]; if (u > v) std::swap(u, v); t0 = std::max(t0, u); t1 = std::min(t1, v); if (t0 > t1) miss = true; }
+        if (miss) continue;
+        for (auto& t : it.tris) { double k; if (!rayTri(O, Dd, t, k)) continue; if (it.hidden) { if (k < hk) { hk = k; hb = it.sel; } } else if (k < bk) { bk = k; best = it.sel; } }
+    }
+    return best.kind ? best : hb;
+}
+static Sel hitBox3d(double mx, double my, V3* at = nullptr) {
+    V3 o, d; ray(mx, my, o, d); Sel best; double bk = 1e30;
+    for (auto& b : boxList(D[cur])) {
+        if (b.gone && !(editing && pm == PM::Box)) continue;
+        if (std::fabs(d.y) < 1e-9) continue; double t = (b.r[1] - o.y) / d.y; if (t <= 0) continue;
+        double x = o.x + d.x * t, z = o.z + d.z * t; if (x < b.r[0] || x > b.r[3] || z < b.r[2] || z > b.r[4]) continue;
+        double k = t + (b.gone ? 1e15 : 0); if (k < bk) { bk = k; best = {SEL_BOX, D[cur].L->map, b.i}; if (at) *at = {x, (double)b.r[1], z}; }
+    }
+    return best;
+}
+// a press in edit mode: what it grabs (mode 3 marker, mode 4 the new kinds), or false to move the camera
+static bool startDrag3d(double mx, double my) {
+    EdLevel& l = D[cur]; G.kind = 0;
+    if (pm == PM::Obj) {
+        if (showPl) { int p = pick3d(mx, my); if (p >= 0) { G.drag = p; G.dragMoved = false; picked = p; clearSel(); G.mode = 3; return true; } }
+        int nk = showPl ? pickNamed3d(mx, my) : -1; Sel h = nk >= 0 ? Sel{SEL_NAMED, l.L->map, nk} : hitModel3d(mx, my);
+        if (h.kind == SEL_NONE && h.i >= 0) { const EPl& p = l.pl[h.i]; if (hideCat.count(cat(p))) return false; G.drag = h.i; G.dragMoved = false; picked = h.i; clearSel(); G.mode = 3; return true; }
+        if (h.kind == SEL_NAMED) { auto c = namedNow(l, h.i); if (!c) return false; select(h); V3 w; if (!hitPlane(mx, my, c->y, w)) return true;
+            G.mode = 4; G.kind = SEL_NAMED; G.s = h; G.h = c->y; G.w0x = w.x; G.w0z = w.z; G.o = {c->x, c->y, c->z, c->ry}; G.dragMoved = false; return true; }
+        return false;
+    }
+    if (pm == PM::Scen && (app::sel.kind == SEL_PIECE || app::sel.kind == SEL_COPY)) {
+        Sel h = hitPiece3d(mx, my); Xf t; const Piece* p = selPiece(app::sel, t);
+        if (h == app::sel && p && !p->dup) { double hy = p->c[1] + t.dy; V3 w; if (!hitPlane(mx, my, hy, w)) return false;
+            G.mode = 4; G.kind = SEL_PIECE; G.s = app::sel; G.h = hy; G.w0x = w.x; G.w0z = w.z; G.t0 = t; G.dragMoved = false; holdMap = true; return true; }
+    }
+    if (pm == PM::Box && app::sel.kind == SEL_BOX) {
+        V3 at; Sel h = hitBox3d(mx, my, &at);
+        if (h == app::sel) { auto L = boxList(l); const BoxNow& b = L[h.i]; if (b.gone) return false;
+            G.mode = 4; G.kind = SEL_BOX; G.s = h; G.h = b.r[1]; G.w0x = at.x; G.w0z = at.z; memcpy(G.r0, b.r, sizeof G.r0); G.dir = b.dir; G.added = b.added; G.dragMoved = false; return true; }
+    }
+    return false;
+}
+static void moveDrag3d(double wx, double wz) {
+    EdLevel& l = D[cur]; int ddx = (int)jsRound(wx - G.w0x), ddz = (int)jsRound(wz - G.w0z); if (ddx || ddz) G.dragMoved = true;
+    if (G.kind == SEL_NAMED) { NamedEd e = G.o; e.x += ddx; e.z += ddz; SC[l.L->map].n[G.s.i] = e; }
+    else if (G.kind == SEL_PIECE) { Xf t = G.t0; t.dx = clamp16(G.t0.dx + ddx); t.dz = clamp16(G.t0.dz + ddz); setPieceT(G.s, t); }
+    else if (G.kind == SEL_BOX) { int r[5]; memcpy(r, G.r0, sizeof r); r[0] += ddx; r[3] += ddx; r[2] += ddz; r[4] += ddz; for (int& v : r) v = clamp16(v); setBox(l, G.s.i, r, G.added ? G.dir : -1); }
+}
+static void endDrag3d() {
+    EdLevel& l = D[cur]; holdMap = false;
+    if (G.kind == SEL_NAMED) {
+        auto& E = SC[l.L->map]; auto f = E.n.find(G.s.i); const Scenery* S = scenery(l.L->map);
+        if (f != E.n.end() && S) { const Named& o = S->named[G.s.i]; if (f->second.x == o.x && f->second.y == o.y && f->second.z == o.z && f->second.ry == o.ry) E.n.erase(f); }
+        if (G.dragMoved) scChanged(false);
+    } else if (G.kind == SEL_PIECE) {
+        if (G.dragMoved) { Xf t1; selPiece(G.s, t1); carryMove(l, G.s, G.t0, t1); if (G.s.kind == SEL_PIECE) cleanPiece(G.s.m, G.s.i); scChanged(); }
+    } else if (G.kind == SEL_BOX) { if (G.dragMoved) bxChanged(); }
+}
+static void tap3d(double mx, double my) {
+    EdLevel& l = D[cur];
+    if (editing && pm == PM::Scen) { Sel h = hitPiece3d(mx, my); if (h.kind) select(h); else { clearSel(); picked = -1; } return; }
+    if (editing && pm == PM::Box) { Sel h = hitBox3d(mx, my); if (h.kind) select(h); else { clearSel(); picked = -1; } return; }
+    int p = showPl ? pick3d(mx, my) : -1; if (p >= 0) { clearSel(); picked = p; return; }
+    int nk = showPl ? pickNamed3d(mx, my) : -1; if (nk >= 0) { select({SEL_NAMED, l.L->map, nk}); return; }
+    Sel h = hitModel3d(mx, my);
+    if (h.kind == SEL_NONE && h.i >= 0) { clearSel(); picked = h.i; return; }
+    if (h.kind == SEL_NAMED) { select(h); return; }
+    if (showBx) { Sel b = hitBox3d(mx, my); if (b.kind) { select(b); return; } }
+    clearSel(); picked = -1;
+}
 static double helpUntil = -1;
 void input3d(float mx, float my, bool hovered) {
     ImGuiIO& io = ImGui::GetIO();
@@ -358,13 +498,14 @@ void input3d(float mx, float my, bool hovered) {
         G.down = true; G.downX = mx; G.downY = my; G.downT = now(); stopAnim();
         if (helpUntil < 0) helpUntil = now() + 4000;
         if (b == 0 && io.MouseClickedCount[0] == 2) { zoomAt(mx, my, 0.5, true); G.mode = 0; continue; }
-        if (b == 0 && editing && showPl) { int p = pick3d(mx, my); if (p >= 0) { G.drag = p; G.dragMoved = false; picked = p; G.mode = 3; continue; } }
+        if (b == 0 && editing && startDrag3d(mx, my)) continue;
         bool orbit = b != 0 || shift;
         G.mode = orbit ? 2 : 1; G.x = mx; G.y = my; G.yaw = K.yaw; G.pitch = K.pitch; G.grab = !orbit && ground(mx, my, G.g);
     }
     if (G.down) {
         bool any = io.MouseDown[0] || io.MouseDown[1] || io.MouseDown[2];
-        if (G.mode == 3 && G.drag >= 0 && G.drag < (int)l.pl.size()) {
+        if (G.mode == 4) { V3 w; if (hitPlane(mx, my, G.h, w) && (std::fabs(mx - G.downX) > 1 || std::fabs(my - G.downY) > 1)) moveDrag3d(w.x, w.z); }
+        else if (G.mode == 3 && G.drag >= 0 && G.drag < (int)l.pl.size()) {
             EPl& p = l.pl[G.drag]; V3 w;
             if (hitPlane(mx, my, p.y, w) && (std::fabs(mx - G.downX) > 1 || std::fabs(my - G.downY) > 1)) { G.dragMoved = true; p.x = clamp16(w.x); p.z = clamp16(w.z); if (p.added >= 0) { auto& a = l.adds[p.added]; a.x = p.x; a.z = p.z; } }
         } else if (G.mode == 1) {
@@ -374,12 +515,13 @@ void input3d(float mx, float my, bool hovered) {
         } else if (G.mode == 2) { K.yaw = G.yaw - (mx - G.x) * 0.006; K.pitch = G.pitch - (my - G.y) * 0.005; update(); }
         if (!any) {
             if (G.mode == 3) { if (G.dragMoved) saveEdits(); }
-            else if (std::hypot(mx - G.downX, my - G.downY) < 10 && now() - G.downT < 700 && showPl) picked = pick3d(mx, my);
+            else if (G.mode == 4) endDrag3d();
+            else if (std::hypot(mx - G.downX, my - G.downY) < 10 && now() - G.downT < 700) tap3d(mx, my);
             G.down = false; G.mode = 0; G.drag = -1;
         }
     }
     if (hovered && io.MouseWheel != 0) { double dy = -io.MouseWheel * 100; zoomAt(mx, my, std::pow(1.0018, std::max(-400.0, std::min(400.0, dy * (io.KeyCtrl ? 2.5 : 1)))), false); if (helpUntil < 0) helpUntil = now() + 4000; }
-    if (hovered) ImGui::SetMouseCursor(G.mode == 1 ? ImGuiMouseCursor_ResizeAll : G.mode == 3 ? ImGuiMouseCursor_Hand : ImGuiMouseCursor_Arrow);
+    if (hovered) ImGui::SetMouseCursor(G.mode == 1 ? ImGuiMouseCursor_ResizeAll : G.mode >= 3 ? ImGuiMouseCursor_Hand : ImGuiMouseCursor_Arrow);
     // keys, when no text field has the keyboard
     if (!io.WantTextInput && ovl == Ovl::None && !io.KeyAlt) {
         auto P = [](ImGuiKey k) { return ImGui::IsKeyPressed(k, true); };
@@ -430,7 +572,7 @@ void pad3d() {
         const char* help = "Drag to move  ·  right-drag (or Shift+drag) to turn and tilt  ·  scroll to zoom  ·  double-click to zoom in  ·  keys: WASD move, Q/E turn, R/F tilt, +/- zoom, Home fits";
         float maxw = std::min(S(420), ws.x - 4 * b - S(40));
         ImGui::PushFont(F.small); ImVec2 ts = ImGui::CalcTextSize(help, nullptr, false, maxw);
-        ImVec2 p(wp.x + S(8), wp.y + (editing ? S(42) : S(8)));
+        ImVec2 p(wp.x + S(8), wp.y + (editing ? S(96) : S(8)));
         dl->AddRectFilled(p, ImVec2(p.x + ts.x + S(20), p.y + ts.y + S(16)), IM_COL32(11, 17, 48, (int)(204 * alpha)), S(10));
         dl->AddText(F.small, F.small->FontSize, ImVec2(p.x + S(10), p.y + S(8)), IM_COL32(223, 229, 255, (int)(255 * alpha)), help, nullptr, maxw);
         ImGui::PopFont();

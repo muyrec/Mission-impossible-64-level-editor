@@ -236,7 +236,7 @@ function buildProps(recs, pls, mnames) {
     if (k in out) return out[k];
     const I = info[k], sp = I.d.spawn; let base, by;
     if (sp != null && sp >= 0 && sp < pls.length) { base = { place: sp, dx: 0, dy: 0, dz: 0 }; by = pls[sp].y; }
-    else if (I.nm) { base = { place: null, x: I.nm.x, y: I.nm.y, z: I.nm.z, ry: I.nm.ry }; by = I.nm.y; }
+    else if (I.nm) { base = { place: null, x: I.nm.x, y: I.nm.y, z: I.nm.z, ry: I.nm.ry, nk: I.d.kind }; by = I.nm.y; }
     else { out[k] = null; return null; }
     for (const op of I.ops) {
       if (op[0] === 'adj') { if (base.place != null) base['d' + op[1]] += op[2]; else base[op[1]] += op[2]; }
@@ -301,8 +301,10 @@ function currentTex(b, st, textures, seg) {
   if (!textures.has(key)) textures.set(key, { addr, fmt: t.fmt, siz: t.siz, w, h, stride, pal, palIA: st.palIA, cms: t.cms, cmt: t.cmt, uls: t.uls, ult: t.ult });
   return key;
 }
-function walk(b, starts, seg, autoExtra) {
+function walk(b, starts, seg, autoExtra, skip) {
   const tris = [], textures = new Map(), seen = new Set(), visited = new Set();
+  // skip: display lists [start, end] left in the file but no longer drawn (hidden scenery pieces)
+  if (skip) for (const [a, z] of skip) { seen.add(a); for (let pc = a; pc <= z; pc += 8) visited.add(pc); }
   starts = starts ? starts.slice() : dlEntries(b);
   let extraDone = false;
   while (starts.length) {
@@ -421,20 +423,24 @@ function pack(b, w, scale) {
   }
   return { tris: w.tris.length, bbox: [x0, y0, z0, x1, y1, z1], textures, groups: out };
 }
-function mesh3d(m) {
-  const k = 'm3' + m; if (cache.has(k)) return cache.get(k);
-  const b = file(ARC.maps, m), r = b ? pack(b, walk(b, null, 4, true), 1) : null;
+function mesh3d(m, E) {
+  const edited = E && Object.keys(E).length, k = 'm3' + m + (edited ? ':' + JSON.stringify(E) : ''); if (cache.has(k)) return cache.get(k);
+  const b = edited ? editedMap(m, E) : file(ARC.maps, m), r = b ? pack(b, walk(b, null, 4, true, b.hidden), 1) : null;
+  if (edited) { for (const kk of [...cache.keys()]) if (kk.startsWith('m3' + m + ':')) cache.delete(kk); }
   cache.set(k, r); return r;
 }
-function map2d(m) {
-  const k = 'm2' + m; if (cache.has(k)) return cache.get(k);
-  const b = file(ARC.maps, m); if (!b) return null;
-  const tris = walk(b, null, 4, true).tris;
+function map2d(m, E) {
+  const edited = E && Object.keys(E).length, k = 'm2' + m + (edited ? ':' + JSON.stringify(E) : ''); if (cache.has(k)) return cache.get(k);
+  const base = edited ? map2d(m) : null; if (edited && !base) return null;
+  const b = edited ? editedMap(m, E) : file(ARC.maps, m); if (!b) return null;
+  const tris = walk(b, null, 4, true, b.hidden).tris;
   if (tris.length < 20) { cache.set(k, null); return null; }
   let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9, lo = 1e9, hi = -1e9;
   for (const [, vs] of tris) for (const v of vs) { x0 = Math.min(x0, v[0]); x1 = Math.max(x1, v[0]); z0 = Math.min(z0, v[2]); z1 = Math.max(z1, v[2]); lo = Math.min(lo, v[1]); hi = Math.max(hi, v[1]); }
   let W = 1400, S = W / Math.max(1, x1 - x0), H = Math.max(1, Math.floor((z1 - z0) * S));
   if (H > 2000) { S = 2000 / (z1 - z0); W = Math.floor((x1 - x0) * S); H = 2000; }
+  if (base) { x0 = base.x0; x1 = base.x1; z0 = base.z0; z1 = base.z1; W = base.w; H = base.h; S = W / Math.max(1, x1 - x0); lo = base.lo; hi = base.hi;   // an edited map keeps the original framing
+    for (const kk of [...cache.keys()]) if (kk.startsWith('m2' + m + ':')) cache.delete(kk); }
   const cv = document.createElement('canvas'); cv.width = W; cv.height = H; const g = cv.getContext('2d');
   const sorted = tris.map(t => t[1]).sort((a, b) => (a[0][1] + a[1][1] + a[2][1]) - (b[0][1] + b[1][1] + b[2][1]));
   for (const vs of sorted) {
@@ -443,7 +449,7 @@ function map2d(m) {
     g.strokeStyle = g.fillStyle; g.lineWidth = 0.6;
     g.beginPath(); g.moveTo((vs[0][0] - x0) * S, (vs[0][2] - z0) * S); g.lineTo((vs[1][0] - x0) * S, (vs[1][2] - z0) * S); g.lineTo((vs[2][0] - x0) * S, (vs[2][2] - z0) * S); g.closePath(); g.fill(); g.stroke();
   }
-  const r = { canvas: cv, x0, x1, z0, z1, w: W, h: H, tris: tris.length };
+  const r = { canvas: cv, x0, x1, z0, z1, w: W, h: H, tris: tris.length, lo, hi };
   cache.set(k, r); return r;
 }
 
@@ -843,6 +849,10 @@ function levelPatch(lvl, st) {
   }
   emitFile(grow, out, f3o, nb3);
   emitFile(grow, out, f1o, nb1);
+  if (st.boxes) {
+    const f4o = file(a, 4), nb4 = boxFile(lvl, st.boxes); if (f4o && nb4) { if (nb4.length !== f4o.length) growDiff(grow, f4o, nb4); else emitFile(grow, out, f4o, nb4); }
+    const f9o = file(a, 9), nb9 = zoneFile(lvl, st.boxes); if (f9o && nb9) { if (nb9.length !== f9o.length) growDiff(grow, f9o, nb9); else emitFile(grow, out, f9o, nb9); }
+  }
   emitFile(grow, out, f7o, nb7);
   emitFile(grow, out, f8o, nb8);
   return { grow, file: out };
@@ -1096,7 +1106,229 @@ function soundPatch(ed) {
   }
   return { sound, rom: romL };
 }
+
+// ---------- scenery: map pieces, the map's named objects, walkable-area boxes ----------
+// A map is drawn from a two-level tree of 12-byte nodes {a, b, type, split}: types 0-2 split on x/y/z with children
+// a and b, type 3 is a leaf. The top tree (root at the map info, word 0 of the file) ends in cells: a 20-byte record
+// {bounding box (6 x s16), sub-tree root, cell number}. Each cell's sub-tree ends in pieces whose leaf points at a
+// display list. Pieces never share vertices with other pieces. The game culls cells by their box, so a cell's box
+// is redrawn around its pieces after an edit.
+function treeLeaves(b, root) {
+  const leaves = [], st = [root], seen = new Set();
+  while (st.length) {
+    const n = st.pop(); if (seen.has(n) || n + 12 > b.length) continue; seen.add(n);
+    if (s16(b, n + 8) === 3) { leaves.push(n); continue; }
+    for (const c of [u32(b, n), u32(b, n + 4)]) if ((c >>> 24) === 4) st.push(c & 0xFFFFFF);
+  }
+  return leaves.sort((x, y) => x - y);
+}
+function scenery(m) {
+  const k = 'sc' + m; if (cache.has(k)) return cache.get(k);
+  const b = file(ARC.maps, m); let r = null;
+  if (b && b.length > 16) {
+    const info = u32(b, 0) & 0xFFFFFF, pieces = [], cells = [], byDl = new Map();
+    if (info + 4 <= b.length) for (const cl of treeLeaves(b, u32(b, info) & 0xFFFFFF)) {
+      const rec = u32(b, cl) & 0xFFFFFF; if (rec + 20 > b.length) continue;
+      const cell = { rec, pieces: [] }; cells.push(cell);
+      for (const lf of treeLeaves(b, u32(b, rec + 12) & 0xFFFFFF)) {
+        const dl = u32(b, lf) & 0xFFFFFF; if (dl + 8 > b.length) continue;
+        const runs = []; let end = -1, lit = false;
+        for (let pc = dl; pc + 8 <= b.length; pc += 8) {
+          const w0 = u32(b, pc), w1 = u32(b, pc + 4), op = w0 >>> 24;
+          if (op === 0xB8) { end = pc; break; }
+          if (op === 0x04 && (w1 >>> 24) === 4) { const cnt = (w0 >>> 10) & 0x3F, off = w1 & 0xFFFFFF; if (cnt && off + cnt * 16 <= b.length) runs.push([off, cnt]); }
+          if (op === 0xB7 && (w1 & 0x20000)) lit = true;
+          if (!OK_OPS.has(op)) break;
+        }
+        if (end < 0) continue;
+        const bb = [1e9, 1e9, 1e9, -1e9, -1e9, -1e9];
+        for (const [off, cnt] of runs) for (let v = 0; v < cnt; v++) for (let a = 0; a < 3; a++) { const x = s16(b, off + 16 * v + 2 * a); bb[a] = Math.min(bb[a], x); bb[a + 3] = Math.max(bb[a + 3], x); }
+        if (!runs.length) continue;
+        const i = pieces.length, w = walk(b, [dl], 4, false);
+        const p = { i, node: lf, dl, end, runs, lit, cell: cells.length - 1, bb, c: [(bb[0] + bb[3]) / 2, (bb[1] + bb[4]) / 2, (bb[2] + bb[5]) / 2],
+          tris: w.tris.map(t => t[1].map(v => [v[0], v[1], v[2]])), dup: false };
+        if (byDl.has(dl)) { p.dup = true; pieces[byDl.get(dl)].dup = true; } else byDl.set(dl, i);
+        pieces.push(p); cell.pieces.push(i);
+      }
+    }
+    const named = [];
+    let st = u32(b, 4) & 0xFFFFFF;
+    for (let kk = 0; st + 44 <= b.length; kk++, st += 44) {
+      const nm = latin1(b.subarray(st, st + 20)).split('\0')[0];
+      if (!/^[A-Za-z0-9_]+\.(DOF|dof)$/.test(nm)) break;
+      const ryb = i32(b, st + 36);
+      named.push({ k: kk, off: st, name: nm.slice(0, -4), x: i32(b, st + 20), y: i32(b, st + 24), z: i32(b, st + 28), ry: ((Math.round(ryb ? f32bits(ryb) : 0) % 360) + 360) % 360 });
+    }
+    r = { m, size: b.length, pieces, cells, named };
+  }
+  cache.set(k, r); return r;
+}
+// sine and cosine rounded to 12 decimals, so every build of the editors turns a piece to exactly the same numbers
+const trig = deg => { const a = deg * Math.PI / 180, r = x => Math.round(x * 1e12) / 1e12; return [r(Math.cos(a)), r(Math.sin(a))]; };
+/** Where a point of piece p ends up: turned by t.ry degrees around the piece's centre (as a marker's heading turns), then moved by t.dx/dy/dz. */
+function pieceXf(p, t) {
+  const ry = (t && t.ry) || 0, [cs, sn] = trig(ry), cx = p.c[0], cz = p.c[2], dx = (t && t.dx) || 0, dy = (t && t.dy) || 0, dz = (t && t.dz) || 0;
+  return (x, y, z) => { const ox = x - cx, oz = z - cz; return [cx + ox * cs + oz * sn + dx, y + dy, cz - ox * sn + oz * cs + dz]; };
+}
+const clampB = v => Math.max(-128, Math.min(127, Math.round(v)));
+// writes piece p's vertices from src into dst (at the same offsets, or at the new offsets in map), transformed by t
+function xformVerts(src, dst, p, t, map) {
+  const f = pieceXf(p, t), [cs, sn] = trig((t && t.ry) || 0);
+  for (const [off, cnt] of p.runs) {
+    const to = map ? map.get(off) : off;
+    for (let v = 0; v < cnt; v++) {
+      const o = off + 16 * v, q = to + 16 * v;
+      if (map) dst.set(src.subarray(o, o + 16), q);
+      const [x, y, z] = f(s16(src, o), s16(src, o + 2), s16(src, o + 4));
+      put16(dst, q, clamp16(x)); put16(dst, q + 2, clamp16(y)); put16(dst, q + 4, clamp16(z));
+      if (p.lit && t && t.ry) {   // lit pieces carry normals in bytes 12-14: turn them too
+        const sb = i => { const v2 = src[o + i]; return v2 > 127 ? v2 - 256 : v2; };
+        const nx = sb(12), nz = sb(14);
+        dst[q + 12] = clampB(nx * cs + nz * sn) & 255; dst[q + 14] = clampB(-nx * sn + nz * cs) & 255;
+      }
+    }
+  }
+}
+const isMoved = t => !!(t && (t.dx || t.dy || t.dz || t.ry));
+/**
+ * The map file with scenery edits applied. E = { p: { piece: {dx, dy, dz, ry, hide} }, c: [{ i: piece, dx, dy, dz, ry }],
+ * n: { named object: {x, y, z, ry} } }. Copies and the display lists that draw them are added at the end of the file.
+ */
+function editedMap(m, E) {
+  const key = 'me' + m + ':' + JSON.stringify(E || {}); if (cache.has(key)) return cache.get(key);
+  for (const kk of [...cache.keys()]) if (kk.startsWith('me' + m + ':')) cache.delete(kk);   // keep only the latest edited copy of each map
+  const S = scenery(m), b = file(ARC.maps, m);
+  if (!S || !b) { cache.set(key, b); return b; }
+  const P = S.pieces, pe = (E && E.p) || {}, ne = (E && E.n) || {}, cps = ((E && E.c) || []).filter(c => c && P[c.i]);
+  const nb = b.slice(), extra = [];
+  let at = (b.length + 15) & ~15;
+  const alloc = n => { const o = at; at += (n + 15) & ~15; return o; };
+  for (const i in pe) { const p = P[+i]; if (p && isMoved(pe[i])) xformVerts(b, nb, p, pe[i], null); }
+  for (const k in ne) {
+    const o = S.named[+k], e = ne[k]; if (!o || !e) continue;
+    const c32 = v => Math.max(-2147483648, Math.min(2147483647, Math.round(+v || 0)));
+    put32(nb, o.off + 20, c32(e.x)); put32(nb, o.off + 24, c32(e.y)); put32(nb, o.off + 28, c32(e.z));
+    const ry = ((Math.round(+e.ry || 0) % 360) + 360) % 360;
+    if (ry !== o.ry) { const dv = new DataView(new ArrayBuffer(4)); dv.setFloat32(0, ry); put32(nb, o.off + 36, dv.getUint32(0)); }
+  }
+  // copies: each gets its own vertices and a copy of the display list pointing at them; the piece's leaf then points
+  // at a short list that draws the original (unless hidden) and its copies
+  const byPiece = new Map(); for (const c of cps) { if (!byPiece.has(c.i)) byPiece.set(c.i, []); byPiece.get(c.i).push(c); }
+  const leafTo = new Map();
+  for (const i of [...byPiece.keys()].sort((x, y) => x - y)) {
+    const p = P[i], calls = [];
+    if (!(pe[i] && pe[i].hide)) calls.push(p.dl);
+    for (const c of byPiece.get(i)) {
+      const map = new Map(); let vbytes = 0; for (const [off, cnt] of p.runs) if (!map.has(off)) { map.set(off, vbytes); vbytes += cnt * 16; }
+      const vo = alloc(vbytes); for (const [off] of map) map.set(off, vo + map.get(off));
+      const dlLen = p.end + 8 - p.dl, d0 = alloc(dlLen);
+      extra.push({ o: vo, verts: { p, c, map } }, { o: d0, dl: { p, map } });
+      calls.push(d0);
+    }
+    const w0 = alloc(8 * calls.length + 8);
+    extra.push({ o: w0, wrap: calls });
+    leafTo.set(i, w0);
+  }
+  for (const i in pe) if (pe[i] && pe[i].hide && !leafTo.has(+i) && P[+i]) leafTo.set(+i, P[+i].end);
+  const out = at > ((b.length + 15) & ~15) ? new Uint8Array(at) : nb;
+  if (out !== nb) out.set(nb);
+  for (const x of extra) {
+    if (x.verts) xformVerts(b, out, x.verts.p, x.verts.c, x.verts.map);
+    else if (x.dl) {
+      const { p, map } = x.dl; out.set(b.subarray(p.dl, p.end + 8), x.o);
+      for (let pc = p.dl; pc < p.end; pc += 8) if (b[pc] === 0x04 && b[pc + 4] === 4) { const off = u32(b, pc + 4) & 0xFFFFFF; if (map.has(off)) put32(out, x.o + (pc - p.dl) + 4, 0x04000000 + map.get(off)); }
+    } else { let q = x.o; for (const d of x.wrap) { put32(out, q, 0x06000000); put32(out, q + 4, 0x04000000 + d); q += 8; } put32(out, q, 0xB8000000); put32(out, q + 4, 0); }
+  }
+  for (const [i, to] of leafTo) put32(out, P[i].node, 0x04000000 + to);
+  const hid = Object.keys(pe).filter(i => pe[i] && pe[i].hide && P[+i]).map(i => [P[+i].dl, P[+i].end]);
+  if (hid.length) out.hidden = hid;
+  // cell boxes around the pieces as they are now (copies included)
+  const touched = new Set();
+  for (const i in pe) if (P[+i] && isMoved(pe[i])) touched.add(P[+i].cell);
+  for (const c of cps) touched.add(P[c.i].cell);
+  for (const ci of touched) {
+    const cell = S.cells[ci], bb = [1e9, 1e9, 1e9, -1e9, -1e9, -1e9];
+    const grow = (p, t) => { const f = pieceXf(p, t); for (const [off, cnt] of p.runs) for (let v = 0; v < cnt; v++) { const o = off + 16 * v, q = f(s16(b, o), s16(b, o + 2), s16(b, o + 4)).map(clamp16); for (let a = 0; a < 3; a++) { bb[a] = Math.min(bb[a], q[a]); bb[a + 3] = Math.max(bb[a + 3], q[a]); } } };
+    for (const i of cell.pieces) { grow(P[i], pe[i]); for (const c of cps) if (c.i === i) grow(P[i], c); }
+    for (let a = 0; a < 6; a++) put16(out, cell.rec + 2 * a, bb[a]);
+  }
+  cache.set(key, out); return out;
+}
+// a resized file: the game copies the old bytes into the new buffer, so only the differences and the new part are listed
+function growDiff(grow, orig, nb) {
+  grow.push('grow ' + orig.length + ' ' + crc32(orig) + ' ' + nb.length);
+  for (let i = 0; i < nb.length;) {
+    if (i < orig.length && nb[i] === orig[i]) { i++; continue; }
+    let last = i;
+    for (let j = i; j < nb.length && j - last <= 8; j++) if (j >= orig.length || nb[j] !== orig[j]) last = j;
+    for (let o = i; o <= last; o += 1024) grow.push('set ' + o.toString(16) + ' ' + hex(nb, o, Math.min(1024, last + 1 - o)));
+    i = last + 1;
+  }
+}
+/** Patch lines for one map's scenery edits: { grow: [...], file: [...] } */
+function mapPatch(m, E) {
+  const b = file(ARC.maps, m), nb = editedMap(m, E), grow = [], out = [];
+  if (!b || !nb) return { grow, file: out };
+  if (nb.length !== b.length) growDiff(grow, b, nb); else emitFile(grow, out, b, nb);
+  return { grow, file: out };
+}
+/** Triangles of piece i (or of a copy) where the edit puts them, for picking and highlighting. */
+function pieceTris(m, i, t) {
+  const S = scenery(m), p = S && S.pieces[i]; if (!p) return [];
+  const f = pieceXf(p, t); return p.tris.map(tr => tr.map(v => f(v[0], v[1], v[2])));
+}
+// walkable-area boxes (pack file 4): {x0, floor y, z0, x1, z1, ramp direction << 8, ramp slope (float)}, then an
+// n x n table (box to box, eight compass bits) guards use to see from one area into another.
+// BE = { e: { box: [x0, y, z0, x1, z1] }, d: [boxes], a: [{ s: box copied, b: [x0, y, z0, x1, z1] }] }
+const BOX_GONE = -32000;
+function boxFile(lvl, BE) {
+  const f4 = file(parseInt(lvl.pack, 16), 4); if (!f4) return null;
+  const n0 = u32(f4, 8), mo = u32(f4, 0), e = (BE && BE.e) || {}, del = new Set((BE && BE.d) || []), adds = ((BE && BE.a) || []).filter(a => a && a.s >= 0 && a.s < n0);
+  const n = n0 + adds.length, src = i => i < n0 ? i : adds[i - n0].s;
+  let nb;
+  if (!adds.length) nb = f4.slice();
+  else {
+    const m2 = 0x14 + 16 * n; nb = new Uint8Array(m2 + n * n);
+    nb.set(f4.subarray(0, 0x14)); put32(nb, 0, m2); put32(nb, 4, m2); put32(nb, 8, n);
+    for (let i = 0; i < n; i++) nb.set(f4.subarray(0x14 + 16 * src(i), 0x14 + 16 * src(i) + 16), 0x14 + 16 * i);
+    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) nb[m2 + i * n + j] = f4[mo + src(i) * n0 + src(j)];
+  }
+  // v = [x0, floor y, z0, x1, z1, ramp direction (optional)]; boxes keep x0 <= x1 and z0 <= z1
+  const put5 = (i, v) => { const o = 0x14 + 16 * i, w = [Math.min(v[0], v[3]), v[1], Math.min(v[2], v[4]), Math.max(v[0], v[3]), Math.max(v[2], v[4])];
+    w.forEach((x, a) => put16(nb, o + 2 * a, clamp16(x))); if (v[5] != null) nb[o + 10] = v[5] & 3; };
+  for (const i in e) if (+i >= 0 && +i < n0 && e[i]) put5(+i, e[i]);
+  adds.forEach((a, j) => put5(n0 + j, a.b));
+  for (const i of del) if (i >= 0 && i < n) { const o = 0x14 + 16 * i; for (const d of [0, 4, 6, 8]) put16(nb, o + d, BOX_GONE); }
+  return nb;
+}
+// pack file 9: for each box, a list of the wall pieces the game checks while Ethan is in it. Header {count, number of
+// walls, offset of the walls}, then one offset per box (from the start of the file), then the lists and the walls.
+// A copied box gets the same list as the box it came from; the table grows by one entry, so every offset moves by 4.
+function zoneFile(lvl, BE) {
+  const f9 = file(parseInt(lvl.pack, 16), 9), adds = ((BE && BE.a) || []).filter(a => a && a.s >= 0 && a.s < lvl.boxes.length);
+  if (!f9 || !adds.length || f9.length < 12) return null;
+  const n9 = u32(f9, 0), n0 = lvl.boxes.length, N = n0 + adds.length, cnt = Math.max(n9, N), sh = 4 * (cnt - n9);
+  if (12 + 4 * n9 > f9.length) return null;
+  const nb = new Uint8Array(f9.length + sh);
+  nb.set(f9.subarray(0, 12)); nb.set(f9.subarray(12 + 4 * n9), 12 + 4 * cnt);
+  put32(nb, 0, cnt); put32(nb, 8, u32(f9, 8) + sh);
+  for (let i = 0; i < cnt; i++) {
+    const from = i >= n0 && i < N ? adds[i - n0].s : i;
+    put32(nb, 12 + 4 * i, (from < n9 ? u32(f9, 12 + 4 * from) : u32(f9, 12)) + sh);
+  }
+  return nb;
+}
+/** The level's boxes with the edits applied, for drawing: [x0, y, z0, x1, z1, ramp, slope] plus {added, gone}. */
+function boxesWith(lvl, BE) {
+  const nb = boxFile(lvl, BE), del = new Set((BE && BE.d) || []); if (!nb) return [];
+  const n = u32(nb, 8), n0 = lvl.boxes.length, out = [];
+  for (let i = 0; i < n; i++) {
+    const p = 0x14 + 16 * i, b = [s16(nb, p), s16(nb, p + 2), s16(nb, p + 4), s16(nb, p + 6), s16(nb, p + 8), nb[p + 10] & 3, Math.round(new DataView(nb.buffer, nb.byteOffset + p + 12, 4).getFloat32(0) * 1000) / 1000];
+    b.i = i; b.added = i >= n0; b.gone = del.has(i); b.src = i < n0 ? i : BE.a[i - n0].s; out.push(b);
+  }
+  return out;
+}
 const sounds = { banks: SBANK, bank: soundBank, decode: decodeSound, adpcmDecode, adpcmEncode, loopState, effects, effectBytes, rate: soundRate, tuneFor, patch: soundPatch, SND };
 
-G.MI64 = { load, levels, map2d, mesh3d, model, levelPatch, canCopy, spawnOf, decompile, recordOf, settings, catalog, kindModel, objectKinds, dialogue, objectives, cleanText, sounds, water: m => WATER[m], get ready() { return !!rom; } };
+G.MI64 = { load, levels, map2d, mesh3d, model, levelPatch, scenery, editedMap, mapPatch, pieceTris, pieceXf, boxesWith, BOX_GONE, canCopy, spawnOf, decompile, recordOf, settings, catalog, kindModel, objectKinds, dialogue, objectives, cleanText, sounds, water: m => WATER[m], get ready() { return !!rom; } };
 })(window);

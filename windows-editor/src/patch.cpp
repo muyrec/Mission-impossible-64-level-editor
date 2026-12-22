@@ -23,6 +23,24 @@ static void emitFile(std::vector<std::string>& grow, std::vector<std::string>& o
     }
     if (!sets.empty()) { out.push_back("file " + std::to_string(orig->size()) + " " + crc32hex(*orig)); out.insert(out.end(), sets.begin(), sets.end()); }
 }
+// a resized file: the game copies the old bytes into the new buffer, so only the differences and the new part are listed
+static void growDiff(std::vector<std::string>& grow, const Bytes& orig, const Bytes& nb) {
+    grow.push_back("grow " + std::to_string(orig.size()) + " " + crc32hex(orig) + " " + std::to_string(nb.size()));
+    for (size_t i = 0; i < nb.size();) {
+        if (i < orig.size() && nb[i] == orig[i]) { i++; continue; }
+        size_t last = i;
+        for (size_t j = i; j < nb.size() && j - last <= 8; j++) if (j >= orig.size() || nb[j] != orig[j]) last = j;
+        for (size_t o = i; o <= last; o += 1024) { char h[24]; snprintf(h, sizeof h, "%zx", o); grow.push_back(std::string("set ") + h + " " + hexOf(nb.data(), o, std::min<size_t>(1024, last + 1 - o))); }
+        i = last + 1;
+    }
+}
+/** Patch lines for one map's scenery edits. */
+PatchLines mapPatch(int m, const SceneryEdits& E) {
+    PatchLines P; const Bytes* b = file(ARC_MAPS, m); if (!b) return P;
+    EditedMap em = editedMap(m, E); if (em.b.empty()) return P;
+    if (em.b.size() != b->size()) growDiff(P.grow, *b, em.b); else emitFile(P.grow, P.file, b, em.b);
+    return P;
+}
 static Bytes ascii(const std::string& t) { std::string c = cleanText(t); return Bytes(c.begin(), c.end()); }
 
 /** Offsets (inside a script record) where the script can start running: its entry points. */
@@ -199,6 +217,12 @@ PatchLines levelPatch(const Level& lvl, const LevelEdits& st) {
     }
     emitFile(P.grow, P.file, f3o, nb3);
     emitFile(P.grow, P.file, f1o, nb1);
+    if (st.boxes) {
+        const Bytes* f4o = file(a, 4); Bytes nb4 = boxFile(lvl, *st.boxes);
+        if (f4o && !nb4.empty()) { if (nb4.size() != f4o->size()) growDiff(P.grow, *f4o, nb4); else emitFile(P.grow, P.file, f4o, nb4); }
+        const Bytes* f9o = file(a, 9); Bytes nb9 = zoneFile(lvl, *st.boxes);
+        if (f9o && !nb9.empty()) { if (nb9.size() != f9o->size()) growDiff(P.grow, *f9o, nb9); else emitFile(P.grow, P.file, f9o, nb9); }
+    }
     if (have7) emitFile(P.grow, P.file, f7o, nb7);
     if (have8) emitFile(P.grow, P.file, f8o, nb8);
     return P;

@@ -106,13 +106,15 @@ std::string patchText() {
     for (auto& l : D) {
         std::vector<Placement> moved;
         for (auto& p : l.pl) if (changed(p)) { Placement q; q.i = p.i; q.x = p.x; q.y = p.y; q.z = p.z; q.rx = p.rx; q.ry = p.ry; q.rz = p.rz; moved.push_back(q); }
-        if (moved.empty() && l.adds.empty() && l.dels.empty() && !opCount(l) && !textCount(l)) continue;
-        LevelEdits st; st.moved = moved; st.deleted.assign(l.dels.begin(), l.dels.end()); st.ops = l.ops; st.dlg = l.dlg;
+        if (moved.empty() && l.adds.empty() && l.dels.empty() && !opCount(l) && !textCount(l) && l.bx.empty()) continue;
+        LevelEdits st; st.moved = moved; if (!l.bx.empty()) st.boxes = l.bx; st.deleted.assign(l.dels.begin(), l.dels.end()); st.ops = l.ops; st.dlg = l.dlg;
         for (auto& p : l.pl) if (p.added >= 0) { const Added& a = l.adds[p.added]; st.added.push_back({a.from, a.place, p.x, p.y, p.z, p.ry}); }
         if (!l.obj.empty()) { std::vector<std::string> o; auto O = objectives(*l.L); for (size_t i = 0; i < O.size(); i++) { auto f = l.obj.find((int)i); o.push_back(f != l.obj.end() ? f->second : O[i].text); } st.obj = o; }
         auto r = levelPatch(*l.L, st);
         grow.insert(grow.end(), r.grow.begin(), r.grow.end()); filel.insert(filel.end(), r.file.begin(), r.file.end());
     }
+    for (auto& kv : SC) { if (kv.second.empty()) continue; auto r = mapPatch(kv.first, kv.second);
+        grow.insert(grow.end(), r.grow.begin(), r.grow.end()); filel.insert(filel.end(), r.file.begin(), r.file.end()); }
     // Sound blocks go first, then files that change size: older game versions skip both instead of misapplying their lines.
     SoundPatch sp = soundPatchLines(); bool snd = !sp.sound.empty() || !sp.rom.empty();
     std::string out = snd ? "MI64PATCH 3" : "MI64PATCH 2";
@@ -137,9 +139,20 @@ void saveEdits() {
         for (auto& kv : l.ops) for (auto& e : kv.second) ls.push_back("op " + std::to_string(kv.first) + " " + std::to_string(e.first) + " " + std::to_string(e.second.n) + " " + std::to_string(e.second.v));
         for (auto& kv : l.obj) ls.push_back("obj " + std::to_string(kv.first) + " " + hexStr(kv.second));
         for (auto& kv : l.dlg) ls.push_back("dlg " + std::to_string(kv.first) + " " + hexStr(kv.second));
+        auto bl = [](const char* k, int a, const BoxEd& b) { std::string s = std::string(k) + " " + std::to_string(a); for (int v : b.r) s += " " + std::to_string(v); return s + " " + std::to_string(b.dir); };
+        for (auto& kv : l.bx.e) ls.push_back(bl("bxe", kv.first, kv.second));
+        for (int d : l.bx.d) ls.push_back("bxd " + std::to_string(d));
+        for (auto& a : l.bx.a) ls.push_back(bl("bxa", a.s, a.b));
         any = !ls.empty();
         if (any) { out.push_back("lvl " + l.L->pack); out.insert(out.end(), ls.begin(), ls.end()); }
     }
+    auto num = [](double v) { char b[32]; snprintf(b, sizeof b, "%g", v); return std::string(b); };
+    for (auto& kv : SC) {
+        for (auto& e : kv.second.p) out.push_back("scp " + std::to_string(kv.first) + " " + std::to_string(e.first) + " " + num(e.second.t.dx) + " " + num(e.second.t.dy) + " " + num(e.second.t.dz) + " " + num(e.second.t.ry) + " " + (e.second.hide ? "1" : "0"));
+        for (auto& c : kv.second.c) out.push_back("scc " + std::to_string(kv.first) + " " + std::to_string(c.i) + " " + num(c.t.dx) + " " + num(c.t.dy) + " " + num(c.t.dz) + " " + num(c.t.ry));
+        for (auto& n : kv.second.n) out.push_back("scn " + std::to_string(kv.first) + " " + std::to_string(n.first) + " " + std::to_string(n.second.x) + " " + std::to_string(n.second.y) + " " + std::to_string(n.second.z) + " " + std::to_string(n.second.ry));
+    }
+    if (!carryOn) out.push_back("carry 0");
     saveSoundLines(out);
     std::string s; for (auto& x : out) { s += x; s += "\n"; }
     writeFile(configDir() + "/edits.txt", s.data(), s.size());
@@ -147,7 +160,8 @@ void saveEdits() {
 void loadEdits() {
     std::vector<uint8_t> raw; std::vector<std::string> lines;
     if (readFile(configDir() + "/edits.txt", raw)) { std::istringstream is(std::string(raw.begin(), raw.end())); std::string ln; while (std::getline(is, ln)) { if (!ln.empty() && ln.back() == '\r') ln.pop_back(); lines.push_back(ln); } }
-    struct Pend { std::vector<std::array<int, 5>> moves; std::vector<Added> adds; std::vector<int> dels; std::map<int, std::map<int, OpEdit>> ops; std::map<int, std::string> obj, dlg; };
+    struct Pend { std::vector<std::array<int, 5>> moves; std::vector<Added> adds; std::vector<int> dels; std::map<int, std::map<int, OpEdit>> ops; std::map<int, std::string> obj, dlg; BoxEdits bx; };
+    SC.clear(); carryOn = true; clearSel();
     std::map<std::string, Pend> P; std::string curp; std::vector<std::string> snd;
     for (auto& ln : lines) {
         std::istringstream is(ln); std::string k; is >> k;
@@ -157,6 +171,15 @@ void loadEdits() {
         else if (k == "del") { int d; is >> d; P[curp].dels.push_back(d); }
         else if (k == "op") { int s, o, n, v; is >> s >> o >> n >> v; P[curp].ops[s][o] = {v, n}; }
         else if (k == "obj" || k == "dlg") { int i; std::string h; is >> i >> h; (k == "obj" ? P[curp].obj : P[curp].dlg)[i] = unhex(h); }
+        else if (k == "bxe" || k == "bxa") { int a; BoxEd b; is >> a >> b.r[0] >> b.r[1] >> b.r[2] >> b.r[3] >> b.r[4] >> b.dir; if (!is.fail()) { if (k == "bxe") P[curp].bx.e[a] = b; else P[curp].bx.a.push_back({a, b}); } }
+        else if (k == "bxd") { int d; if (is >> d) P[curp].bx.d.push_back(d); }
+        else if (k == "scp") { int m, i, h; PieceEd e; is >> m >> i >> e.t.dx >> e.t.dy >> e.t.dz >> e.t.ry >> h; e.hide = h != 0;
+            const Scenery* S = is.fail() ? nullptr : scenery(m); if (S && i >= 0 && i < (int)S->pieces.size() && !S->pieces[i].dup) SC[m].p[i] = e; }
+        else if (k == "scc") { int m; CopyEd c; is >> m >> c.i >> c.t.dx >> c.t.dy >> c.t.dz >> c.t.ry;
+            const Scenery* S = is.fail() ? nullptr : scenery(m); if (S && c.i >= 0 && c.i < (int)S->pieces.size() && !S->pieces[c.i].dup) SC[m].c.push_back(c); }
+        else if (k == "scn") { int m, kk; NamedEd e; is >> m >> kk >> e.x >> e.y >> e.z >> e.ry;
+            const Scenery* S = is.fail() ? nullptr : scenery(m); if (S && kk >= 0 && kk < (int)S->named.size()) SC[m].n[kk] = e; }
+        else if (k == "carry") { int v = 1; is >> v; carryOn = v != 0; }
         else if (k.rfind("snd", 0) == 0 || k.rfind("fx", 0) == 0) snd.push_back(ln);
     }
     D.clear();
@@ -178,6 +201,10 @@ void loadEdits() {
         if (f != P.end()) {
             for (auto& a : f->second.adds) if (canCopy(*e.L, a.from)) e.adds.push_back(a);
             for (int k : f->second.dels) if (k >= 0 && k < e.L->nScripts) e.dels.insert(k);
+            int n0 = (int)e.L->boxes.size(); const BoxEdits& B = f->second.bx;
+            for (auto& kv : B.e) if (kv.first >= 0 && kv.first < n0) e.bx.e[kv.first] = kv.second;
+            for (int d : B.d) if (d >= 0 && d < n0) e.bx.d.push_back(d);
+            for (auto& a : B.a) if (a.s >= 0 && a.s < n0) e.bx.a.push_back(a);
         }
         applyObjs(e);
     }
@@ -190,7 +217,9 @@ void undoAll() {
         for (int k : ks) updateModels(l, k);
         l.adds.clear(); l.dels.clear(); applyObjs(l);
         for (auto& p : l.pl) { p.x = p.ox; p.y = p.oy; p.z = p.oz; p.ry = p.ory; }
+        l.bx = BoxEdits();
     }
+    SC.clear(); clearSel(); mapEdited3d();
     SE = SoundEdits();
     picked = -1; saveEdits();
 }

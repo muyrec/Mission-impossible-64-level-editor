@@ -1,10 +1,8 @@
 #!/bin/bash
 # Builds MI64 Level Editor without Gradle. Output: out/MI64LevelEditor.apk
-# Usage: ANDROID_SDK_ROOT=/path/to/android-sdk ./build_apk.sh   (see README.txt)
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"; A="$HERE/android"
-SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
-[ -n "$SDK" ] || { echo "Set ANDROID_SDK_ROOT to your Android SDK folder (see README.txt)."; exit 1; }; BT="$SDK/build-tools/35.0.0"; JAR="$SDK/platforms/android-34/android.jar"
+SDK="${ANDROID_SDK_ROOT:-/home/claude/work/sdk/android}"; BT="$SDK/build-tools/35.0.0"; JAR="$SDK/platforms/android-34/android.jar"
 OUT="$HERE/out"; W="$OUT/work"; rm -rf "$W"; mkdir -p "$W"/{gen,classes,dex,stage/assets}
 "$BT/aapt2" compile --dir "$A/res" -o "$W/res.zip"
 "$BT/aapt2" link -I "$JAR" --manifest "$A/AndroidManifest.xml" -o "$W/base.apk" --java "$W/gen" "$W/res.zip" --auto-add-overlay
@@ -19,8 +17,7 @@ cp "$W/dex/classes.dex" "$W/stage/"
 cp "$W/base.apk" "$W/unaligned.apk"
 (cd "$W/stage" && zip -qr "$W/unaligned.apk" assets classes.dex)
 "$BT/zipalign" -f -P 16 4 "$W/unaligned.apk" "$W/aligned.apk"
-# Your signing key: made on the first build. Keep it, or later builds won't install as updates.
-KS="${MI64_KEYSTORE:-$HERE/release.keystore}"
+KS="$HERE/release.keystore"
 [ -f "$KS" ] || keytool -genkeypair -keystore "$KS" -storepass mi64edit -keypass mi64edit -alias mi64editor \
     -dname "CN=MI64 Level Editor" -keyalg RSA -keysize 2048 -validity 10000 >/dev/null 2>&1
 "$BT/apksigner" sign --ks "$KS" --ks-pass pass:mi64edit --key-pass pass:mi64edit --out "$OUT/MI64LevelEditor.apk" "$W/aligned.apk"

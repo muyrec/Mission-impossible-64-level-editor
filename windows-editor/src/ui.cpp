@@ -150,15 +150,16 @@ bool openRom(const std::string& path, std::string& err) {
 }
 void pickLevel(int idx) {
     if (idx < 0 || idx >= (int)D.size()) return;
-    cur = idx; picked = -1; settingSet("level", D[idx].L->pack);
+    cur = idx; picked = -1; clearSel(); settingSet("level", D[idx].L->pack);
     needFit = true; reset3d();
 }
 static EdLevel& Lv() { return D[cur]; }
 
 // ---------- 2D map ----------
-static const Map2D* mesh2() { return map2d(Lv().L->map); }
+static const Map2D* mesh2() { return map2d(Lv().L->map); }   // framing (an edited map keeps the original one)
 static ImVec2 W2P(double x, double z) { const Map2D* m = mesh2(); double k = m->w / (m->x1 - m->x0); return ImVec2(mapPos.x + (float)(((x - m->x0) * k) * view.s + view.tx), mapPos.y + (float)(((z - m->z0) * k) * view.s + view.ty)); }
 static void P2W(ImVec2 p, int& x, int& z) { const Map2D* m = mesh2(); double k = m->w / (m->x1 - m->x0); x = (int)jsRound((p.x - mapPos.x - view.tx) / view.s / k + m->x0); z = (int)jsRound((p.y - mapPos.y - view.ty) / view.s / k + m->z0); }
+ImVec2 worldToScreen2d(double x, double z) { return mesh2() ? W2P(x, z) : ImVec2(0, 0); }   // for the automated tests
 void fit2d() { const Map2D* m = mesh2(); if (!m || mapSize.x < 10) return; float s = std::min(mapSize.x / m->w, mapSize.y / m->h) * 0.95f; view = {s, (mapSize.x - m->w * s) / 2, (mapSize.y - m->h * s) / 2}; }
 static void zoomAt(float cx, float cy, float ns) { ns = std::max(0.1f, std::min(40.0f, ns)); view.tx = cx - (cx - view.tx) * ns / view.s; view.ty = cy - (cy - view.ty) * ns / view.s; view.s = ns; }
 static int hit(ImVec2 p, float maxd) {
@@ -168,6 +169,8 @@ static int hit(ImVec2 p, float maxd) {
 }
 static void syncAdd(EdLevel& l, const EPl& p) { if (p.added >= 0 && p.added < (int)l.adds.size()) { auto& a = l.adds[p.added]; a.x = p.x; a.y = p.y; a.z = p.z; a.ry = p.ry; } }
 
+#include "scenery_ui.inc"
+
 static struct { int drag = -1; bool pan = false; float moved = 0; ImVec2 last; bool down = false; } M2;
 static void drawMap2d() {
     EdLevel& l = Lv(); const Map2D* m = mesh2();
@@ -175,24 +178,30 @@ static void drawMap2d() {
     dl->AddRectFilled(mapPos, ImVec2(mapPos.x + mapSize.x, mapPos.y + mapSize.y), C(0x050816));
     if (!m) { dl->AddText(ImVec2(mapPos.x + S(20), mapPos.y + S(20)), C(MUTE), "This level has no map to show."); return; }
     static std::map<unsigned, std::pair<float, float>> texUV;
-    if (!l.mapTex) { float us, vs; l.mapTex = glTexture(m->rgba.data(), m->w, m->h, 2, 2, false, us, vs); texUV[l.mapTex] = {us, vs}; }
+    // the picture: redrawn after scenery edits (not while a piece is being dragged)
+    if (!(D2.on && D2.kind == SEL_PIECE)) { const SceneryEdits* E = scGeo(l.L->map); std::string key = E ? E->geoKey() : "";
+      if (l.mapTex && l.mapTexKey != key) { GLuint t = l.mapTex; glDeleteTextures(1, &t); texUV.erase(l.mapTex); l.mapTex = 0; }
+      l.mapTexKey = key; }
+    if (!l.mapTex) { const Map2D* pic = map2d(l.L->map, scGeo(l.L->map)); if (!pic) pic = m; float us, vs; l.mapTex = glTexture(pic->rgba.data(), pic->w, pic->h, 2, 2, false, us, vs); texUV[l.mapTex] = {us, vs}; }
     if (needFit) { fit2d(); needFit = false; }
     dl->PushClipRect(mapPos, ImVec2(mapPos.x + mapSize.x, mapPos.y + mapSize.y), true);
     ImVec2 a(mapPos.x + view.tx, mapPos.y + view.ty), b(a.x + m->w * view.s, a.y + m->h * view.s);
     dl->AddImage((ImTextureID)(intptr_t)l.mapTex, a, b, ImVec2(0, 0), ImVec2(texUV[l.mapTex].first, texUV[l.mapTex].second));
-    if (showBx) for (auto& bx : l.L->boxes) { ImVec2 p0 = W2P(bx[0], bx[2]), p1 = W2P(bx[3], bx[4]); dl->AddRect(ImVec2(std::min(p0.x, p1.x), std::min(p0.y, p1.y)), ImVec2(std::max(p0.x, p1.x), std::max(p0.y, p1.y)), C(BOX, 204), 0, 0, 1.2f); }
+    if (showBx || (editing && pm == PM::Box)) drawBoxes2d(dl);
+    drawScenery2d(dl);
     if (editing && showPl) {
         float k = (float)(m->w / (m->x1 - m->x0)) * view.s;
         for (int ei : l.ethan) { ImVec2 c = W2P(l.pl[ei].x, l.pl[ei].z); dl->AddCircleFilled(c, NEAR_DIST * k, C(RED, 20), 64); dashCircle(dl, c, NEAR_DIST * k, 6, 5, C(RED, 192), 2); }
     }
     if (showPl) {
+        drawNamed2d(dl);
         float rad = std::max(6.f, std::min(13.f, 5 + view.s * 4)) * uiScale;
         std::vector<const EPl*> order; for (auto& p : l.pl) order.push_back(&p);
         std::stable_sort(order.begin(), order.end(), [](const EPl* x, const EPl* y) { return (cat(*x) == "Marker") < (cat(*y) == "Marker"); });
         std::reverse(order.begin(), order.end());
         for (const EPl* pp : order) {
             const EPl& p = *pp; if (hideCat.count(cat(p))) continue;
-            ImVec2 c = W2P(p.x, p.z); float ang = p.ry * (float)M_PI / 180; bool sel = picked == p.i;
+            ImVec2 c = W2P(p.x, p.z); float ang = p.ry * (float)M_PI / 180; bool sel = picked == p.i && !app::sel.kind;
             if (c.x < mapPos.x - 60 || c.y < mapPos.y - 60 || c.x > mapPos.x + mapSize.x + 60 || c.y > mapPos.y + mapSize.y + 60) continue;
             if (changed(p)) { ImVec2 o = W2P(p.ox, p.oz); dashLine(dl, o, c, 4, 4, C(0xffffff, 176), 1.5f); dl->AddCircle(o, 3, C(0xffffff, 176), 12, 1.5f); dashCircle(dl, c, rad + 5, 4, 4, C(0xffffff, 176), 1.5f); }
             dl->AddLine(c, ImVec2(c.x + std::sin(ang) * rad * 2.2f, c.y + std::cos(ang) * rad * 2.2f), C(0xffffff, 192), 3 * uiScale);
@@ -213,23 +222,29 @@ static void input2d() {
     if (!mesh2()) return;
     bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive();
     if (ImGui::IsItemActivated()) {
-        M2.down = true; M2.moved = 0; M2.last = io.MousePos; M2.drag = -1;
-        if (editing && showPl) { int h = hit(io.MousePos, 26 * uiScale); if (h >= 0) { M2.drag = h; picked = h; } }
+        M2.down = true; M2.moved = 0; M2.last = io.MousePos; M2.drag = -1; D2.on = false;
+        if (editing) {
+            if (pm == PM::Obj && showPl) { int h = hit(io.MousePos, 26 * uiScale); if (h >= 0) { M2.drag = h; clearSel(); picked = h; } }
+            if (M2.drag < 0) startDrag2d(io.MousePos);
+        }
     }
     if (act && M2.down) {
         ImVec2 d(io.MousePos.x - M2.last.x, io.MousePos.y - M2.last.y);
         if (M2.drag >= 0) {
             if (d.x || d.y) { M2.moved += 9; int x, z; P2W(io.MousePos, x, z); EPl& p = l.pl[M2.drag]; p.x = clamp16(x); p.z = clamp16(z); syncAdd(l, p); }
+        } else if (D2.on) {
+            if (d.x || d.y) { M2.moved += 9; double wx, wz; P2Wf(io.MousePos, wx, wz); moveDrag2(wx, wz); }
         } else { M2.moved += std::fabs(d.x) + std::fabs(d.y); view.tx += d.x; view.ty += d.y; }
         M2.last = io.MousePos;
     }
     if (ImGui::IsItemDeactivated() && M2.down) {
         M2.down = false;
         if (M2.drag >= 0) { if (M2.moved > 0) { saveEdits(); refresh3d(); } picked = M2.drag; M2.drag = -1; }
-        else if (M2.moved < 8 && showPl) { int h = hit(io.MousePos, 28 * uiScale); picked = h; }
+        else if (D2.on) { D2.on = false; endDrag2(); }
+        else if (M2.moved < 8) tap2d(io.MousePos);
     }
     if (hov && io.MouseWheel != 0) zoomAt(io.MousePos.x - mapPos.x, io.MousePos.y - mapPos.y, view.s * std::exp(io.MouseWheel * 0.18f));
-    if (hov) ImGui::SetMouseCursor(M2.drag >= 0 ? ImGuiMouseCursor_Hand : (act ? ImGuiMouseCursor_ResizeAll : ImGuiMouseCursor_Arrow));
+    if (hov) ImGui::SetMouseCursor(M2.drag >= 0 || D2.on ? ImGuiMouseCursor_Hand : (act ? ImGuiMouseCursor_ResizeAll : ImGuiMouseCursor_Arrow));
 }
 static void legend() {
     EdLevel& l = Lv(); std::map<std::string, int> n; for (auto& p : l.pl) n[cat(p)]++;
@@ -299,9 +314,11 @@ static void copyFrom(const EPl& p, int from) {
 }
 static void selectionPanel() {
     EdLevel& l = Lv();
+    if (app::sel.kind) { sceneryPanel(); return; }
     if (picked < 0 || picked >= (int)l.pl.size()) {
         BeginBox("##sel", PANEL, LINE, true);
-        ImGui::TextWrapped("%s", editing ? "Drag a marker to move it, or click one to type exact values, copy it or delete it." : "Click a marker on the map to see its position and heading.");
+        ImGui::TextWrapped("%s", !editing ? "Click a marker on the map to see its position and heading." : pm == PM::Scen ? "Click a building, wall, fence or other piece of the map to select it. Then drag it, or type a position and turn. Hidden pieces show as red dashed outlines."
+            : pm == PM::Box ? "Click a collision box (the walkable floor areas) to select it. Then drag it or its corners, or type new edges." : "Drag a marker or a map object (diamond) to move it, or click one to type exact values, copy it or delete it.");
         EndBox(true); return;
     }
     EPl& p = l.pl[picked];
@@ -375,13 +392,23 @@ static void editsPanel() {
     int n = 0; std::vector<std::pair<std::string, std::string>> rows;
     for (auto& l : D) {
         int m = 0; for (auto& p : l.pl) if (changed(p)) m++;
-        int a = (int)l.adds.size(), d = (int)l.dels.size(), o = opCount(l), t = textCount(l);
-        if (!(m + a + d + o + t)) continue;
+        int a = (int)l.adds.size(), d = (int)l.dels.size(), o = opCount(l), t = textCount(l), be = (int)l.bx.e.size(), ba = (int)l.bx.a.size(), bd = (int)l.bx.d.size();
+        if (!(m + a + d + o + t + be + ba + bd)) continue;
         std::vector<std::string> parts;
         if (m) parts.push_back(plural(m, "move")); if (a) parts.push_back(std::to_string(a) + (a == 1 ? " copy" : " copies") + " added");
         if (d) parts.push_back(std::to_string(d) + " deleted"); if (o) parts.push_back(plural(o, "script number") + " changed"); if (t) parts.push_back(plural(t, "text line") + " changed");
+        if (be) parts.push_back(plural(be, "collision box") + " changed"); if (ba) parts.push_back(plural(ba, "collision box") + " added"); if (bd) parts.push_back(plural(bd, "collision box") + " deleted");
         std::string s; for (size_t i = 0; i < parts.size(); i++) s += (i ? ", " : "") + parts[i];
-        rows.push_back({lvlName(l), s}); n += m + a + d + o + t;
+        rows.push_back({lvlName(l), s}); n += m + a + d + o + t + be + ba + bd;
+    }
+    for (auto& kv : SC) {
+        int mv = 0, hd = 0; for (auto& e : kv.second.p) { if (e.second.hide) hd++; if (e.second.t.moved()) mv++; }
+        int cp = (int)kv.second.c.size(), nm = (int)kv.second.n.size(); if (!(mv + hd + cp + nm)) continue;
+        std::vector<std::string> parts; if (mv) parts.push_back(plural(mv, "piece") + " moved or turned"); if (hd) parts.push_back(plural(hd, "piece") + " hidden");
+        if (cp) parts.push_back(plural(cp, "piece") + " copied"); if (nm) parts.push_back(plural(nm, "map object") + " moved");
+        std::string names; for (auto& l : D) if (l.L->map == kv.first) { std::string mm, nn; for (auto& g : missions()) for (auto& lv : g.levels) if (lv.first == l.L->pack) nn = lv.second; if (!nn.empty()) names += (names.empty() ? "" : ", ") + nn; }
+        std::string s; for (size_t i = 0; i < parts.size(); i++) s += (i ? ", " : "") + parts[i];
+        rows.push_back({"Scenery of map " + std::to_string(kv.first) + (names.empty() ? "" : " (" + names + ")"), s}); n += mv + hd + cp + nm;
     }
     SndCount sc = edCount(); int sn = sc.r + sc.c + sc.f;
     if (sn) { std::vector<std::string> parts; if (sc.r) parts.push_back(plural(sc.r, "sound") + " replaced"); if (sc.c) parts.push_back(plural(sc.c, "sound") + " changed"); if (sc.f) parts.push_back(plural(sc.f, "effect") + " changed");
@@ -404,7 +431,7 @@ static void editsPanel() {
     }
     if (!status.empty()) { ImGui::PushFont(F.bold); ImGui::TextWrapped("%s", status.c_str()); ImGui::PopFont(); }
     Muted("Save edits file writes level_edits.txt. Copy it to your phone (USB cable, Quick Share or email to yourself), open it there and choose MI64 Recomp. Edits take effect the next time that level loads. To go back to the original levels, undo all and save again.");
-    Muted("Moving a marker moves everything listed under \"Used by\". Guards still react normally, so putting Ethan in view of one can fail the mission straight away. Copies and deletes need MI64 Recomp 1.0.3 or later; sound edits need 1.0.6 or later and take effect when the game starts. Deleting something a mission objective needs (a door, a contact) can make the mission impossible to finish.");
+    Muted("Moving a marker moves everything listed under \"Used by\". Guards still react normally, so putting Ethan in view of one can fail the mission straight away. Copies and deletes need MI64 Recomp 1.0.3 or later; sound edits need 1.0.6 or later and take effect when the game starts. Scenery changes apply to every level drawn on that map. Deleting something a mission objective needs (a door, a contact) can make the mission impossible to finish.");
     EndBox();
 }
 static void aside() {
@@ -437,7 +464,7 @@ static void header(float w) {
     ImGui::BeginGroup();
     ImGui::PushFont(F.big); ImGui::TextUnformatted("MI64 Level Editor"); ImGui::PopFont();
     ImGui::PushTextWrapPos(w - S(24)); ImGui::PushStyleColor(ImGuiCol_Text, V4(0xb9c3f0));
-    ImGui::TextWrapped("Reads the levels from your own Mission: Impossible (USA) ROM, on this computer. Drag to pan, scroll to zoom, click a marker. Turn on Edit to move markers, copy or delete guards and objects, and change their body, weapon or type. Scripts shows each level script as code you can change; Text edits dialogue and objectives. Sounds plays the game's sound effects and music instruments and lets you replace them with your own. 3D shows the map in 3D: drag to move, scroll to zoom, right-drag to turn and tilt.");
+    ImGui::TextWrapped("Reads the levels from your own Mission: Impossible (USA) ROM, on this computer. Drag to pan, scroll to zoom, click a marker. Turn on Edit to move markers, copy or delete guards and objects, and change their body, weapon or type; switch the edit bar to Scenery to move, turn, hide or copy buildings, walls and other map pieces, or to Collision to change the walkable floor areas. Scripts shows each level script as code you can change; Text edits dialogue and objectives. Sounds plays the game's sound effects and music instruments and lets you replace them with your own. 3D shows the map in 3D: drag to move, scroll to zoom, right-drag to turn and tilt.");
     ImGui::PopStyleColor(); ImGui::PopTextWrapPos();
     // level list grouped by mission
     ImGui::SetNextItemWidth(std::min(S(420), w * 0.4f));
@@ -667,21 +694,19 @@ void frame(int wi, int hi) {
     if (mode3d) {
         set3dRect((int)mapPos.x, (int)mapPos.y, (int)mapSize.x, (int)mapSize.y, true);
         pad3d();   // first, so its buttons take the clicks instead of the view behind them
+        pickBar();
         ImGui::SetCursorScreenPos(mapPos);
         ImGui::InvisibleButton("##v3", mapSize, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight | ImGuiButtonFlags_MouseButtonMiddle);
         input3d(ImGui::GetIO().MousePos.x - mapPos.x, ImGui::GetIO().MousePos.y - mapPos.y, ImGui::IsItemHovered());
     } else {
         set3dRect(0, 0, 0, 0, false);
         drawMap2d();
+        pickBar();
         ImGui::SetCursorScreenPos(mapPos);
         ImGui::InvisibleButton("##v2", ImVec2(mapSize.x, mapSize.y - S(60)));
         input2d();
     }
     if (showPl || true) legend();
-    if (editing) { const char* hint = mode3d ? "3D edit: drag a marker to slide it at its height" : "Edit mode: drag a marker to move it";
-        ImVec2 ts = ImGui::CalcTextSize(hint); ImVec2 p(mapPos.x + S(8), mapPos.y + S(8));
-        ImGui::GetWindowDrawList()->AddRectFilled(p, ImVec2(p.x + ts.x + S(20), p.y + ts.y + S(8)), C(ACC), S(8));
-        ImGui::GetWindowDrawList()->AddText(F.bold, F.bold->FontSize, ImVec2(p.x + S(10), p.y + S(4)), C(0x1d0d00), hint); }
     ImGui::EndChild();
     // side panel
     ImGui::SetCursorScreenPos(ImVec2(w - asideW, bodyY));

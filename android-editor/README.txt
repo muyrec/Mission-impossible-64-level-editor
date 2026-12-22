@@ -1,4 +1,4 @@
-MI64 Level Editor 1.3.1 for Android: source code
+MI64 Level Editor 1.4.0 for Android: source code
 =================================================
 
 The editor reads everything it shows from the player's own Mission: Impossible
@@ -15,7 +15,7 @@ What's here
   android/            The Android wrapper.
     src/.../EditorActivity.java  WebView, file picking, saving, sending edits to the game.
     src/.../EditsProvider.java   Hands the edits file to MI64 Recomp.
-    AndroidManifest.xml          Package com.mi64.leveleditor, version 1.3.1 (code 7),
+    AndroidManifest.xml          Package com.mi64.leveleditor, version 1.4.0 (code 8),
                                  Android 8.0 (API 26) and later.
   build_apk.sh        Builds the APK without Gradle.
 
@@ -42,6 +42,6 @@ Trying the editor without a phone
   then open http://localhost:8000/ and choose the ROM.
 
 Licence
-  The editor's own code is under the MIT License (see LICENSE in the
-  repository's main folder). three.js, fflate and the fonts keep their own licences,
+  The editor's own code is under the MIT License, Copyright (c) 2026 Muyrec
+  (see LICENSE.txt). three.js, fflate and the fonts keep their own licences,
   which are next to them in www/lib and www/fonts.

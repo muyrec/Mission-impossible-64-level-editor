@@ -8,8 +8,8 @@ set -e
 cd "$(dirname "$0")"
 T=${1:-win64}; O=build/$T; mkdir -p "$O"
 IM=third_party/imgui
-SRC="src/main.cpp src/ui.cpp src/edits.cpp src/view3d.cpp src/sounds_ui.cpp src/audio.cpp src/platform.cpp src/rom.cpp src/level.cpp src/script.cpp src/gfx.cpp src/patch.cpp src/sound.cpp"
-CORE="src/rom.cpp src/level.cpp src/script.cpp src/gfx.cpp src/patch.cpp src/sound.cpp"
+SRC="src/main.cpp src/ui.cpp src/edits.cpp src/view3d.cpp src/sounds_ui.cpp src/audio.cpp src/platform.cpp src/rom.cpp src/level.cpp src/script.cpp src/gfx.cpp src/patch.cpp src/sound.cpp src/scenery.cpp src/scenery_state.cpp"
+CORE="src/rom.cpp src/level.cpp src/script.cpp src/gfx.cpp src/patch.cpp src/sound.cpp src/scenery.cpp"
 IMS="$IM/imgui.cpp $IM/imgui_draw.cpp $IM/imgui_tables.cpp $IM/imgui_widgets.cpp $IM/backends/imgui_impl_sdl2.cpp $IM/backends/imgui_impl_opengl2.cpp"
 CXXF="-O2 -std=c++17 -Isrc -Ithird_party -I$IM -I$IM/backends -Ithird_party/dr_libs -D_USE_MATH_DEFINES -DIMGUI_DISABLE_OBSOLETE_FUNCTIONS -DIMGUI_USER_CONFIG=\"imconfig_mi64.h\" -Wno-unused-result"
 
