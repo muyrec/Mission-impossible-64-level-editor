@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Editor" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#070b22</item>
+        <item name="android:statusBarColor">#0c1248</item>
+        <item name="android:navigationBarColor">#070b22</item>
+        <item name="android:colorAccent">#ff8a2b</item>
+    </style>
+</resources>

@@ -1,0 +1,58 @@
+MI64 Level Editor 2.0.1 for Windows: source code
+================================================
+
+A native Windows program in C++17: SDL2 for the window, input and sound, Dear
+ImGui for the interface, OpenGL 1.1 for the map and 3D view. It runs on
+Windows 7, 8, 8.1, 10 and 11, 64-bit and 32-bit.
+
+It reads everything it shows from the player's own Mission: Impossible (USA)
+N64 ROM. No game data is in this source.
+
+What's here
+  src/core.h, rom.cpp, level.cpp, script.cpp, gfx.cpp, patch.cpp, sound.cpp
+                   Reading the ROM and writing edits: the same logic as the
+                   Android editor's mi64data.js, ported line for line.
+  src/main.cpp     Startup, window, fonts, main loop.
+  src/ui.cpp       Header, 2D map, side panel, scripts, code and text screens.
+  src/view3d.cpp   3D view and its camera controls.
+  src/sounds_ui.cpp, audio.cpp, decoders.c
+                   Sounds screen, playback, and reading WAV/MP3/OGG/FLAC files.
+  src/edits.cpp    Edits kept between runs, and the edits file for the game.
+  src/platform.cpp Windows file dialogs, settings folder, clipboard.
+  src/fonts.inc    The fonts from res/, built in (tools/make_fonts_inc.py remakes it).
+  src/pose.inc     A standing pose (22 bone matrices) used to draw the models.
+  res/             Icon, manifest, version info, fonts, and the README.txt and
+                   LICENSES.txt that go next to the exe.
+  third_party/     Dear ImGui 1.91.5 (MIT), miniz 3.0.2 (MIT), dr_wav, dr_mp3,
+                   dr_flac (public domain or MIT-0), stb_vorbis (public domain or MIT).
+                   SDL 2.30.9 (zlib) is downloaded by build.sh.
+  test/            Tools that check the C++ code reads the ROM exactly like the
+                   Android editor does.
+
+Building
+  Needs Ubuntu 24.04 (built and tested there), or Ubuntu 24.04 under WSL on
+  Windows 10/11:
+
+    sudo apt install g++-mingw-w64-x86-64-posix g++-mingw-w64-i686-posix curl
+    ./build.sh win64      ->  build/win64/MI64 Level Editor.exe   (64-bit)
+    ./build.sh win32      ->  build/win32/MI64 Level Editor.exe   (32-bit)
+
+  The first build downloads SDL 2.30.9 for MinGW from the SDL project's GitHub
+  releases and checks its SHA-256. The exe has everything built in: copy it
+  anywhere together with res/README.txt and res/LICENSES.txt.
+
+  To change the fonts, replace the files in res/ and run
+  python3 tools/make_fonts_inc.py.
+
+Checking against the Android editor
+  ./build.sh test   (needs g++ for Linux: sudo apt install g++)
+    build/test/coretest <rom> levels > cpp.txt
+    node test/dump.js <Android source>/www <rom> levels > js.txt
+    diff cpp.txt js.txt
+  Other dumps: gfx, script, sound. "patch <spec file>" dumps the edits file
+  made from a list of edits. The files should be identical.
+
+Licence
+  The editor's own code is under the MIT License (see LICENSE in the
+  repository's main folder). The third-party parts keep their own licences, listed
+  in res/LICENSES.txt.
