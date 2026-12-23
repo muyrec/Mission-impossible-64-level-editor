@@ -1,47 +1,33 @@
-MI64 Level Editor 1.4.0 for Android: source code
-=================================================
+MI64 Level Editor for Android: the app
+======================================
 
-The editor reads everything it shows from the player's own Mission: Impossible
-(USA) N64 ROM. No game data is in this source.
+The Android app is the same C++ editor as the Windows program, drawn with
+OpenGL ES 1.1 and controlled by touch. This folder holds the Java side:
 
-What's here
-  www/                The editor itself, a web page that the app shows in a WebView.
-    index.html        Screens and editing: 2D map, 3D view, scripts, text, sounds.
-    mi64data.js       Reads the ROM: levels, placements, maps, models, textures,
-                      scripts, dialogue, sound banks (VADPCM decode and encode),
-                      and writes the edits file (MI64PATCH 3) for MI64 Recomp.
-    lib/              three.js (3D) and fflate (zip), both MIT. Licences inside.
-    fonts/            Inter and Rajdhani (SIL Open Font License). Licences inside.
-  android/            The Android wrapper.
-    src/.../EditorActivity.java  WebView, file picking, saving, sending edits to the game.
-    src/.../EditsProvider.java   Hands the edits file to MI64 Recomp.
-    AndroidManifest.xml          Package com.mi64.leveleditor, version 1.4.0 (code 8),
-                                 Android 8.0 (API 26) and later.
-  build_apk.sh        Builds the APK without Gradle.
+  java/com/mi64/leveleditor/EditorActivity.java
+                   Starts the editor (an SDL activity) and does what only
+                   Android can: the file picker, saving to a place the person
+                   chooses, and handing edits to MI64 Recomp.
+  java/com/mi64/leveleditor/EditsProvider.java
+                   Lets MI64 Recomp read the edits file it was sent.
+  java/org/libsdl/app/
+                   SDL 2.32.8's own Java classes (unchanged).
+  AndroidManifest.xml, res/
+                   App name, icons, landscape screen, version 2.2.0 (code 9).
+  build_apk.sh     Builds and signs the APK without Gradle.
 
-Building the APK
-  Needs bash (Linux, macOS, or WSL on Windows), a JDK (17 or later; built with
-  21), zip, and the Android SDK with build-tools 35.0.0 and platform android-34:
+Building (Ubuntu 24.04, or Ubuntu under WSL)
+--------------------------------------------
+  You need a JDK (17 or later), the Android SDK with platform 34, build-tools
+  35.0.0 and NDK 27.1.12297006, plus cmake, ninja and curl.
 
-    sdkmanager "build-tools;35.0.0" "platforms;android-34"
-    ANDROID_SDK_ROOT=/path/to/android-sdk ./build_apk.sh
+    export ANDROID_SDK_ROOT=/path/to/Android/Sdk
+    cd editor && ./build.sh android         # downloads and builds SDL 2.32.8 too
+    cd ../android-editor && ./build_apk.sh  # -> out/MI64LevelEditor.apk
 
-  The APK is written to out/MI64LevelEditor.apk.
-
-Signing
-  The first build makes a signing key, release.keystore (password mi64edit),
-  next to the script. Keep it: later builds must be signed with the same key
-  to install as updates. To use a key you already have, set MI64_KEYSTORE.
-  Your builds have a different key from the APK on the download page, so
-  Android won't install one over the other. Save your edits file first, then
-  uninstall the old app and install yours.
-
-Trying the editor without a phone
-  The www folder also runs in Chrome or Edge on a computer:
-    cd www && python3 -m http.server 8000
-  then open http://localhost:8000/ and choose the ROM.
-
-Licence
-  The editor's own code is under the MIT License, Copyright (c) 2026 Muyrec
-  (see LICENSE.txt). three.js, fflate and the fonts keep their own licences,
-  which are next to them in www/lib and www/fonts.
+  The APK is signed with release.keystore in this folder, or the key named by
+  MI64_KEYSTORE. If there is none, a new one is made; an APK signed with a
+  different key can't install over one already on a phone, so keep the key.
+  For x86_64 too (emulators, Chromebooks): MI64_ANDROID_ABI=x86_64 ./build.sh
+  android, then ./build_apk.sh ../editor/build/android-arm64-v8a
+  ../editor/build/android-x86_64.

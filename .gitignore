@@ -1,9 +1,10 @@
 # build output
-windows-editor/build/
+editor/build/
 android-editor/out/
-# downloaded by windows-editor/build.sh
-windows-editor/third_party/SDL2-*/
-windows-editor/third_party/sdl2-mingw.tar.gz
+# downloaded by editor/build.sh
+editor/third_party/SDL2-*/
+editor/third_party/SDL2-*.tar.gz
+editor/third_party/sdl2-mingw.tar.gz
 # your Android signing key: keep it private
 *.keystore
 # never commit a game ROM
