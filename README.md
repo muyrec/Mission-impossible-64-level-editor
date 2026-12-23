@@ -14,8 +14,8 @@ Edits are saved as one `level_edits.txt` file, which the MI64 Recomp Android app
 
 Ready-to-use builds are in the [`downloads/`](downloads/) folder. Open a file there and tap the download button.
 
-- **Windows 2.1.0:** [MI64-Level-Editor-Windows-2.1.0.zip](downloads/MI64-Level-Editor-Windows-2.1.0.zip). Works on Windows 7 to 11 and includes 64-bit and 32-bit exes. Extract it and run `MI64 Level Editor.exe`. If Windows says it protected your PC, choose **More info**, then **Run anyway**, because the program isn't signed.
-- **Android 1.4.0:** [MI64-Level-Editor-Android-1.4.0.apk](downloads/MI64-Level-Editor-Android-1.4.0.apk). Works on Android 8.0 and later. Open the APK to install it.
+- **Windows 2.2.0:** [MI64-Level-Editor-Windows-2.2.0.zip](downloads/MI64-Level-Editor-Windows-2.2.0.zip). Works on Windows 7 to 11 and includes 64-bit and 32-bit exes. Extract it and run `MI64 Level Editor.exe`. If Windows says it protected your PC, choose **More info**, then **Run anyway**, because the program isn't signed.
+- **Android 2.2.0:** [MI64-Level-Editor-Android-2.2.0.apk](downloads/MI64-Level-Editor-Android-2.2.0.apk). A native app for 64-bit ARM phones on Android 8.0 and later. Open the APK to install it. It updates the older web-based editor, but starts with no edits, so send or save those first.
 
 Then choose your Mission: Impossible (USA) ROM. Sound edits need MI64 Recomp 1.0.6 or later. SHA-256 checksums are in [`downloads/SHA256SUMS.txt`](downloads/SHA256SUMS.txt).
 
@@ -41,16 +41,16 @@ The editors read everything from your own Mission: Impossible (USA) ROM when you
 
 | Folder | What it is | Runs on |
 |---|---|---|
-| [`windows-editor/`](windows-editor/) | Native C++ program (SDL2, Dear ImGui, OpenGL 1.1) | Windows 7, 8, 8.1, 10 and 11, 64-bit and 32-bit |
-| [`android-editor/`](android-editor/) | The editor as a web page (`www/`) inside a small Android app | Android 8.0 and later. The `www/` folder also runs in Chrome or Edge on any computer |
+| [`editor/`](editor/) | The editor: one native C++ program (SDL2, Dear ImGui, OpenGL 1.1 on Windows, OpenGL ES 1.1 on Android) | Windows 7, 8, 8.1, 10 and 11 (64-bit and 32-bit), and Android 8.0 and later (64-bit ARM) |
+| [`android-editor/`](android-editor/) | The Android app around it: a small Java activity for the file picker, saving and sending edits to MI64 Recomp, plus SDL's Java classes | Android |
 
-Both editors read the ROM with the same logic, so they make identical edits files. `windows-editor/test/` has a tool that checks this.
+Windows and Android run the same code, so they make identical edits files. `editor/test/` has a tool that checks the editor's ROM reading against the earlier web editor.
 
 ## Building
 
-- **Windows:** GCC with MinGW-w64 on Ubuntu 24.04, or in Ubuntu under WSL on Windows. Run `./build.sh win64` or `./build.sh win32`. See [`windows-editor/README.txt`](windows-editor/README.txt).
-- **Android:** a JDK and the Android SDK (build-tools 35, platform 34), without Gradle. Run `ANDROID_SDK_ROOT=... ./build_apk.sh`. See [`android-editor/README.txt`](android-editor/README.txt).
+- **Windows:** GCC with MinGW-w64 on Ubuntu 24.04, or in Ubuntu under WSL on Windows. In `editor/`, run `./build.sh win64` or `./build.sh win32`. See [`editor/README.txt`](editor/README.txt).
+- **Android:** a JDK, the Android SDK (build-tools 35, platform 34) and NDK 27.1, plus cmake and ninja, without Gradle. In `editor/`, run `ANDROID_SDK_ROOT=... ./build.sh android` (it downloads and builds SDL 2.32.8), then `./build_apk.sh` in `android-editor/`. See [`android-editor/README.txt`](android-editor/README.txt).
 
 ## Licence
 
-MIT, see [LICENSE](LICENSE). The third-party libraries (Dear ImGui, SDL2, miniz, dr_libs, stb_vorbis, three.js, fflate) and the fonts (Inter, Rajdhani) keep their own licences, which are included next to them.
+MIT, see [LICENSE](LICENSE). The third-party libraries (Dear ImGui, SDL2, miniz, dr_libs, stb_vorbis) and the fonts (Inter, Rajdhani) keep their own licences, which are included next to them.
